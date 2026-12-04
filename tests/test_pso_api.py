@@ -8,11 +8,13 @@ import pytest
 import gfo
 from gfo import optimizer
 from pso_testing import SwarmRecorder
+from tolerances import CSV_RTOL, IMPLEMENTATION_RTOL
 
 SMALL = {"n_particles": 16, "iterations": 60, "seed": 3}
 
 
 def test_python_defaults_match_the_cpp_defaults() -> None:
+    """The Python defaults and the C++ PSOSettings defaults are the same."""
     settings = gfo.PSOSettings()
 
     assert settings.particles == optimizer.DEFAULT_PARTICLES
@@ -28,6 +30,8 @@ def test_python_defaults_match_the_cpp_defaults() -> None:
 
 
 def test_result_fields() -> None:
+    """The result is consistent: shapes, evaluation count, a monotone loss
+    history ending on best_val, and best_val equal to f(best_pos)."""
     problem = gfo.problems.Rosenbrock()
     result = gfo.pso(problem.evaluate, problem.lo, problem.hi, d=4, **SMALL)
 
@@ -38,7 +42,7 @@ def test_result_fields() -> None:
     assert np.all(np.diff(result.loss_history) <= 0.0)
     assert result.loss_history[-1] == result.best_val
     best_value = problem.evaluate(result.best_pos[np.newaxis, :])[0]
-    assert result.best_val == pytest.approx(best_value, rel=1e-12)
+    assert result.best_val == pytest.approx(best_value, rel=IMPLEMENTATION_RTOL)
 
 
 def test_result_arrays_are_copies() -> None:
@@ -52,6 +56,7 @@ def test_result_arrays_are_copies() -> None:
 
 @pytest.mark.parametrize("mode", ["cpp", "batch"])
 def test_diagnostics_describe_the_run(mode: str) -> None:
+    """Diagnostics match the run, and the timed parts never exceed the total."""
     problem = gfo.cpp_problems.Sphere()
     objective = problem if mode == "cpp" else problem.evaluate
     result = gfo.pso(objective, problem.lo, problem.hi, d=3, threads=2, **SMALL)
@@ -81,6 +86,7 @@ def test_diagnostics_describe_the_run(mode: str) -> None:
 
 
 def test_python_objective_sees_every_particle_once_per_iteration() -> None:
+    """A vectorized objective gets one (n, d) float64 batch per iteration."""
     recorder = SwarmRecorder(lambda points: np.sum(points * points, axis=1))
     gfo.pso(recorder.evaluate, -1.0, 1.0, d=3, **SMALL)
 
@@ -103,6 +109,7 @@ def test_python_objective_sees_every_particle_once_per_iteration() -> None:
 def test_every_evaluated_point_is_inside_the_bounds(
     lo: object, hi: object, d: int | None
 ) -> None:
+    """No evaluated point is ever outside the bounds, for any bound format."""
     recorder = SwarmRecorder(lambda points: np.sum(points, axis=1))
     result = gfo.pso(recorder.evaluate, lo, hi, d=d, **SMALL)
     points = recorder.stack_points()
@@ -236,6 +243,7 @@ def test_not_callable_raises() -> None:
 
 
 def test_files_written(tmp_path: Path) -> None:
+    """The CSV files hold the run: headers, loss history, every point."""
     recorder = SwarmRecorder(gfo.problems.Sphere().evaluate)
     run_dir = tmp_path / "run"
     result = gfo.pso(
@@ -259,15 +267,15 @@ def test_files_written(tmp_path: Path) -> None:
         "-5.12,-5.12,5.12,5.12"
     )
     np.testing.assert_array_equal(loss[:, 0], np.arange(SMALL["iterations"]))
-    np.testing.assert_allclose(loss[:, 1], result.loss_history, rtol=1e-11)
+    np.testing.assert_allclose(loss[:, 1], result.loss_history, rtol=CSV_RTOL)
     # history.csv holds every point the objective was given, in order.
     iterations = np.repeat(np.arange(SMALL["iterations"]), SMALL["n_particles"])
     np.testing.assert_array_equal(history[:, 0], iterations)
     np.testing.assert_allclose(
-        history[:, 1:3], recorder.stack_points().reshape(-1, 2), rtol=1e-11
+        history[:, 1:3], recorder.stack_points().reshape(-1, 2), rtol=CSV_RTOL
     )
     np.testing.assert_allclose(
-        history[:, 3], recorder.stack_values().ravel(), rtol=1e-11, atol=1e-300
+        history[:, 3], recorder.stack_values().ravel(), rtol=CSV_RTOL, atol=1e-300
     )
 
 
@@ -345,6 +353,7 @@ def test_verbose_and_diagnostics_reach_python_stdout(
 def test_verbose_interval_sets_the_progress_lines(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """verbose_interval sets which iterations print a progress line."""
     gfo.pso(
         gfo.cpp_problems.Sphere(),
         -1.0,
@@ -367,6 +376,7 @@ def test_verbose_interval_sets_the_progress_lines(
 
 @pytest.mark.parametrize("mode", ["cpp", "batch", "elementwise"])
 def test_silent_by_default(mode: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Nothing is printed unless verbose or diagnostics is on."""
     problem = gfo.cpp_problems.Sphere()
     objective = {
         "cpp": problem,

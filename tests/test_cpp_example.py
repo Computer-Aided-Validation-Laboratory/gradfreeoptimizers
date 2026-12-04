@@ -17,6 +17,7 @@ import pytest
 
 import gfo
 from gfo import post
+from tolerances import CSV_RTOL
 
 pytestmark = pytest.mark.slow
 
@@ -61,13 +62,17 @@ def test_example_runs_to_the_end(example_run: tuple[Path, str]) -> None:
 def test_pure_cpp_build_matches_the_python_binding(
     example_run: tuple[Path, str],
 ) -> None:
+    """The standalone C++ program and the Python binding give the same run.
+
+    Same engine, two builds: the loss history main.cpp saves must equal the
+    one gfo.pso returns, up to the 12 digits written to the file.
+    """
     run_dir, _ = example_run
     problem = gfo.cpp_problems.Rastrigin()
     result = gfo.pso(problem, problem.lo, problem.hi, **EXAMPLE_RUN)
     loss = post.load_loss(run_dir / "cpp_example_run" / "optimizer")
 
-    # loss.csv has 12 significant digits.
-    np.testing.assert_allclose(loss.best, result.loss_history, rtol=1e-11)
+    np.testing.assert_allclose(loss.best, result.loss_history, rtol=CSV_RTOL)
 
 
 def test_post_reads_the_cpp_files(

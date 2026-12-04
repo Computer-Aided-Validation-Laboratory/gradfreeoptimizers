@@ -12,9 +12,10 @@ the result is a working optimizer:
   handles optima on the boundary, badly scaled dimensions, noise and
   plateaus.
 
-Thresholds come from measured runs with a margin (see each constant), so a
-change of random number generator should not trip them while a real loss of
-performance does. The pymoo comparison is in test_pso_vs_pymoo.py.
+Every performance threshold comes from validation_targets.py, measured per
+algorithm with a margin, so a change of random number generator should not
+trip them while a real loss of performance does. ALGORITHM picks the entry.
+The pymoo comparison is in test_pso_vs_pymoo.py.
 """
 
 from collections.abc import Callable
@@ -25,11 +26,21 @@ import pytest
 
 import gfo
 from pso_testing import SwarmRecorder
+from tolerances import ROUNDING_ATOL
+from validation_targets import (
+    VALIDATION_TARGETS,
+    EAlgorithm,
+    HardCase,
+    SolvedCase,
+)
 
 pytestmark = pytest.mark.validation
 
 SEEDS = range(10)
 ITERATIONS = 500
+# The algorithm under test and its measured targets.
+ALGORITHM = EAlgorithm.STANDARD_GBEST
+TARGETS = VALIDATION_TARGETS[ALGORITHM]
 
 
 def calc_swarm_size(d: int) -> int:
@@ -56,56 +67,36 @@ def calc_errors(name: str, d: int, iterations: int = ITERATIONS) -> np.ndarray:
     return np.array(errors)
 
 
-# (problem, d, tolerance on f - f_opt, runs out of 10 that must be within it).
-# Measured on 20 seeds: every case below solved 19 or 20 times out of 20,
-# Griewank 2D (a local minimum at 7.4e-3 next to the global one) 12 of 20.
-SOLVED_CASES = [
-    ("Sphere", 2, 1e-12, 10),
-    ("Sphere", 10, 1e-12, 10),
-    ("Ellipsoid", 2, 1e-12, 10),
-    ("Ellipsoid", 10, 1e-12, 10),
-    ("Rosenbrock", 2, 1e-8, 10),
-    ("Rastrigin", 2, 1e-8, 8),
-    ("Ackley", 2, 1e-8, 10),
-    ("Ackley", 10, 1e-8, 10),
-    ("Griewank", 2, 1e-8, 3),
-]
+@pytest.mark.parametrize(
+    "case",
+    TARGETS.solved_cases,
+    ids=[f"{case.problem}-d{case.d}" for case in TARGETS.solved_cases],
+)
+def test_reliably_solves_the_problems_pso_should_solve(case: SolvedCase) -> None:
+    """Problems a standard PSO solves at this budget are solved in most runs.
+
+    Over 10 seeds, the number of runs within the tolerance must reach
+    min_solved. No run may end below the known minimum, which would point to
+    a wrong problem or a wrong result.
+    """
+    errors = calc_errors(case.problem, case.d)
+
+    assert np.all(errors >= -ROUNDING_ATOL), "below the known minimum"
+    assert np.count_nonzero(errors < case.tolerance) >= case.min_solved
 
 
 @pytest.mark.parametrize(
-    ("name", "d", "tolerance", "min_solved"),
-    SOLVED_CASES,
-    ids=[f"{case[0]}-d{case[1]}" for case in SOLVED_CASES],
+    "case",
+    TARGETS.hard_cases,
+    ids=[f"{case.problem}-d{case.d}" for case in TARGETS.hard_cases],
 )
-def test_reliably_solves_the_problems_pso_should_solve(
-    name: str, d: int, tolerance: float, min_solved: int
-) -> None:
-    errors = calc_errors(name, d)
+def test_hard_problems_stay_within_the_expected_error(case: HardCase) -> None:
+    """Hard problems end within about twice their measured median error.
 
-    assert np.all(errors >= -1e-12), "below the known minimum"
-    assert np.count_nonzero(errors < tolerance) >= min_solved
-
-
-# Hard problems no plain PSO solves at this budget: the median error must
-# stay below these, about twice the measured median (Rosenbrock 2.5,
-# Rastrigin 9.0, Griewank 0.065, Schwefel 1450 for d = 10).
-HARD_CASES = [
-    ("Rosenbrock", 10, 6.0),
-    ("Rastrigin", 10, 20.0),
-    ("Griewank", 10, 0.15),
-    ("Schwefel", 10, 2500.0),
-]
-
-
-@pytest.mark.parametrize(
-    ("name", "d", "max_median"),
-    HARD_CASES,
-    ids=[f"{case[0]}-d{case[1]}" for case in HARD_CASES],
-)
-def test_hard_problems_stay_within_the_expected_error(
-    name: str, d: int, max_median: float
-) -> None:
-    assert np.median(calc_errors(name, d)) < max_median
+    No plain PSO solves these at this budget, so success rates say nothing;
+    the median error catches a real loss of performance instead.
+    """
+    assert np.median(calc_errors(case.problem, case.d)) < case.max_median
 
 
 def calc_random_search_errors(name: str, d: int) -> np.ndarray:
@@ -121,17 +112,13 @@ def calc_random_search_errors(name: str, d: int) -> np.ndarray:
     return np.array(errors)
 
 
-# Median PSO error / median random search error must be below this. Measured
-# worst case 0.13 (Rastrigin 10D), most cases are 1e-3 or far below.
-RANDOM_SEARCH_RATIO = 0.25
-# Schwefel's minimum sits in a corner far from the next best basin, which
-# traps PSO. In 2D, random search with 22000 points beats PSO and pymoo's PSO
-# alike (median 118 vs 2.5), in 10D PSO is only slightly better (ratio 0.83).
+# Every example problem in 2D and 10D, except the ones the algorithm's
+# targets exempt (with the reason in validation_targets.py).
 RANDOM_SEARCH_CASES = [
     (name, d)
     for name in gfo.problems.EXAMPLE_PROBLEMS
     for d in (2, 10)
-    if name != "Schwefel"
+    if name not in TARGETS.random_search_exempt
 ]
 
 
@@ -141,20 +128,34 @@ RANDOM_SEARCH_CASES = [
     ids=[f"{name}-d{d}" for name, d in RANDOM_SEARCH_CASES],
 )
 def test_beats_random_search_with_the_same_budget(name: str, d: int) -> None:
+    """PSO beats random search with the same number of evaluations by far.
+
+    The weakest useful check of an optimizer: its median error must be at
+    most random_search_ratio times the median error of random search.
+    """
     pso_median = np.median(calc_errors(name, d))
     random_median = np.median(calc_random_search_errors(name, d))
 
-    assert pso_median <= RANDOM_SEARCH_RATIO * random_median
+    assert pso_median <= TARGETS.random_search_ratio * random_median
 
 
 def test_schwefel_beats_random_search_in_ten_dimensions() -> None:
+    """Schwefel 10D: PSO beats random search, if only slightly.
+
+    Schwefel is exempt from the test above (see validation_targets.py); in 10D
+    PSO still wins, just not by the same margin.
+    """
     assert np.median(calc_errors("Schwefel", 10)) < np.median(
         calc_random_search_errors("Schwefel", 10)
     )
 
 
 def test_converges_linearly_on_a_sphere() -> None:
-    # Measured: about 7 decades per 100 iterations, 4 is the floor here.
+    """On a sphere the error falls linearly on a log scale.
+
+    For every seed, the error must fall by min_decades_per_100_iterations
+    every 100 iterations and end below sphere_final_error.
+    """
     problem = gfo.cpp_problems.Sphere()
     for seed in SEEDS:
         loss = gfo.pso(
@@ -162,12 +163,14 @@ def test_converges_linearly_on_a_sphere() -> None:
         ).loss_history
         decades = np.log10(loss[[99, 199, 299]])
 
-        assert np.all(np.diff(decades) < -4.0)
-        assert loss[-1] < 1e-15
+        assert np.all(np.diff(decades) < -TARGETS.min_decades_per_100_iterations)
+        assert loss[-1] < TARGETS.sphere_final_error
 
 
 @pytest.mark.parametrize(("name", "d"), [("Sphere", 50), ("Ellipsoid", 30)])
 def test_solves_high_dimensional_convex_problems(name: str, d: int) -> None:
+    """Convex problems are solved in high dimensions too (Sphere 50D,
+    Ellipsoid 30D), to the value and to the position."""
     problem = getattr(gfo.cpp_problems, name)()
     for seed in range(3):
         result = gfo.pso(
@@ -180,12 +183,20 @@ def test_solves_high_dimensional_convex_problems(name: str, d: int) -> None:
             seed=seed,
         )
 
-        assert result.best_val < 1e-10
-        np.testing.assert_allclose(result.best_pos, problem.calc_x_opt(d), atol=1e-5)
+        assert result.best_val < TARGETS.high_dim_error
+        np.testing.assert_allclose(
+            result.best_pos,
+            problem.calc_x_opt(d),
+            atol=TARGETS.high_dim_position_atol,
+        )
 
 
 def test_more_particles_find_better_minima() -> None:
-    # Measured medians for 5, 20 and 80 particles: 6.0, 2.5 and 0.50.
+    """A bigger swarm finds better minima on a multimodal problem.
+
+    Median error on Rastrigin 5D over 20 seeds must fall from 5 to 20 to 80
+    particles. Measured medians: 6.0, 2.5 and 0.50.
+    """
     problem = gfo.cpp_problems.Rastrigin()
     medians = []
     for n_particles in (5, 20, 80):
@@ -207,7 +218,11 @@ def test_more_particles_find_better_minima() -> None:
 
 
 def test_swarm_contracts_onto_the_optimum() -> None:
-    # Measured: the spread shrinks from 0.28 to 1.6e-7 of the domain width.
+    """The whole swarm, not just its best, contracts onto the optimum.
+
+    The spread of the particles must shrink by contraction_ratio and the
+    swarm must end centred on the optimum.
+    """
     centre = 0.3
     recorder = SwarmRecorder(lambda points: np.sum((points - centre) ** 2, axis=1))
     result = gfo.pso(recorder.evaluate, 0.0, 1.0, d=5, iterations=200, seed=0)
@@ -215,9 +230,13 @@ def test_swarm_contracts_onto_the_optimum() -> None:
     spread = points.std(axis=1).mean(axis=1)
 
     assert spread[0] > 0.2
-    assert spread[-1] < 1e-4 * spread[0]
-    np.testing.assert_allclose(points[-1].mean(axis=0), centre, atol=1e-4)
-    np.testing.assert_allclose(result.best_pos, centre, atol=1e-6)
+    assert spread[-1] < TARGETS.contraction_ratio * spread[0]
+    np.testing.assert_allclose(
+        points[-1].mean(axis=0), centre, atol=TARGETS.contraction_centre_atol
+    )
+    np.testing.assert_allclose(
+        result.best_pos, centre, atol=TARGETS.contraction_best_atol
+    )
 
 
 @dataclass(slots=True)
@@ -338,13 +357,15 @@ TEXTBOOK_PROBLEMS: dict[str, TextbookProblem] = {
         evaluate_easom, [-100, -100], [100, 100], -1.0, [(np.pi, np.pi)]
     ),
 }
-# Himmelblau's minimizers are only given to 6 decimals in the literature.
-TEXTBOOK_X_ATOL = 1e-5
-TEXTBOOK_F_ATOL = 1e-9
 
 
 @pytest.mark.parametrize("name", list(TEXTBOOK_PROBLEMS))
 def test_solves_textbook_problems(name: str) -> None:
+    """Literature test functions are solved to their published minima.
+
+    Written in this file, independently of gfo.problems, so a mistake in the
+    example problems cannot hide a mistake in the optimizer.
+    """
     problem = TEXTBOOK_PROBLEMS[name]
     for seed in range(5):
         result = gfo.pso(
@@ -359,11 +380,18 @@ def test_solves_textbook_problems(name: str) -> None:
             np.abs(result.best_pos - np.array(x_opt)).max() for x_opt in problem.x_opts
         ]
 
-        assert result.best_val == pytest.approx(problem.f_opt, abs=TEXTBOOK_F_ATOL)
-        assert min(distances) < TEXTBOOK_X_ATOL
+        assert result.best_val == pytest.approx(
+            problem.f_opt, abs=TARGETS.textbook_f_atol
+        )
+        assert min(distances) < TARGETS.textbook_x_atol
 
 
 def test_finds_every_minimum_of_himmelblau_across_seeds() -> None:
+    """Across seeds, PSO finds each of Himmelblau's four global minima.
+
+    A swarm biased towards one region would keep finding the same minimum;
+    over 20 seeds all four must turn up.
+    """
     problem = TEXTBOOK_PROBLEMS["himmelblau"]
     found = set()
     for seed in range(20):
@@ -384,9 +412,12 @@ def test_finds_every_minimum_of_himmelblau_across_seeds() -> None:
 
 
 def test_ends_on_a_stationary_minimum_of_styblinski_tang() -> None:
-    # Separable with two minima per dimension, only one of them global: PSO
-    # does not always find the global one (measured 2 of 10 in 5D), but every
-    # coordinate must end on one of the two 1D minima.
+    """Every coordinate ends on one of Styblinski-Tang's two 1D minima.
+
+    Separable with two minima per dimension, only one of them global: PSO does
+    not always find the global one (measured 2 of 10 in 5D), but it must never
+    stop between minima.
+    """
     minima_1d = np.array([-2.903534027771178, 2.746802732850583])
     for seed in range(5):
         result = gfo.pso(
@@ -400,7 +431,7 @@ def test_ends_on_a_stationary_minimum_of_styblinski_tang() -> None:
         )
         distance = np.abs(result.best_pos[:, np.newaxis] - minima_1d).min(axis=1)
 
-        assert np.all(distance < 1e-6)
+        assert np.all(distance < TARGETS.stationary_atol)
 
 
 @pytest.mark.parametrize(
@@ -411,15 +442,27 @@ def test_ends_on_a_stationary_minimum_of_styblinski_tang() -> None:
 def test_finds_optima_on_or_beyond_the_boundary(
     target: list[float], expected: list[float]
 ) -> None:
+    """Optima near a corner, or outside the box, are found at the boundary.
+
+    With the optimum outside the bounds, the best feasible point is the
+    nearest corner, which the reflecting walls must let the swarm reach.
+    """
     goal = np.array(target)
     result = gfo.pso(
         lambda x: np.sum((x - goal) ** 2, axis=1), -5.0, 5.0, d=3, iterations=300
     )
 
-    np.testing.assert_allclose(result.best_pos, expected, rtol=0.0, atol=1e-9)
+    np.testing.assert_allclose(
+        result.best_pos, expected, rtol=0.0, atol=TARGETS.boundary_atol
+    )
 
 
 def test_linear_objective_ends_exactly_on_the_lower_corner() -> None:
+    """A linear objective ends exactly on the lower corner, bit for bit.
+
+    Reflection sets a particle exactly onto the wall, so the corner itself is
+    evaluated and must come back as best_pos with no rounding.
+    """
     lo = np.array([-1.0, 2.0, -300.0])
     hi = np.array([3.0, 2.5, 100.0])
     result = gfo.pso(lambda x: np.sum(x, axis=1), lo, hi, iterations=200)
@@ -428,8 +471,11 @@ def test_linear_objective_ends_exactly_on_the_lower_corner() -> None:
 
 
 def test_badly_scaled_dimensions_are_solved_in_their_own_units() -> None:
-    # Bounds spanning 9 orders of magnitude: the search runs in the unit box,
-    # so every dimension is solved to the same relative accuracy.
+    """Bounds spanning 9 orders of magnitude are solved equally well.
+
+    The search runs in the unit box, so every dimension is solved to the same
+    relative accuracy, whatever its physical width.
+    """
     lo = np.array([0.0, -1e3, 5.0, -1e-6])
     hi = np.array([1e-3, 1e3, 6.0, 1e-6])
     width = hi - lo
@@ -442,16 +488,23 @@ def test_badly_scaled_dimensions_are_solved_in_their_own_units() -> None:
         iterations=300,
     )
 
-    np.testing.assert_allclose((result.best_pos - optimum) / width, 0.0, atol=1e-8)
+    np.testing.assert_allclose(
+        (result.best_pos - optimum) / width, 0.0, atol=TARGETS.scaled_atol
+    )
 
 
 @pytest.mark.parametrize(
-    ("noise", "max_error"), [(1e-3, 0.05), (1e-2, 0.1)], ids=["1e-3", "1e-2"]
+    ("noise", "max_error"),
+    TARGETS.noise_max_errors,
+    ids=[f"{noise:g}" for noise, _ in TARGETS.noise_max_errors],
 )
 def test_noisy_objective_still_lands_near_the_optimum(
     noise: float, max_error: float
 ) -> None:
-    # Measured worst position error over 5 seeds: 0.013 and 0.044.
+    """With noise on the objective, PSO still ends near the optimum.
+
+    The best value is then partly luck, so only the position is checked.
+    """
     for seed in range(5):
         rng = np.random.default_rng(100 + seed)
         result = gfo.pso(
@@ -468,8 +521,11 @@ def test_noisy_objective_still_lands_near_the_optimum(
 
 
 def test_finds_the_bottom_plateau_of_a_staircase() -> None:
-    # Piecewise constant: no slope anywhere, the bottom step is |x_k - 0.3| <
-    # 0.1 for every k.
+    """On a piecewise constant objective, PSO finds the lowest step.
+
+    There is no slope anywhere, only the comparisons between values. The
+    bottom step is |x_k - 0.3| < 0.1 for every k.
+    """
     for seed in range(5):
         result = gfo.pso(
             lambda x: np.sum(np.floor(np.abs(x - 0.3) * 10.0), axis=1),

@@ -13,6 +13,9 @@
  *
  * Both share the same swarm update, so for the same seed they visit exactly the same points.
  *
+ * Random numbers: one wyrand stream per run, every number at a fixed position (wyrand.hpp, pso_detail::first_draw),
+ * so a run is reproducible from its seed alone, on any thread count and with any compiler.
+ *
  * @version 0.1
  * @date 2026-11-16
  *
@@ -26,7 +29,6 @@
 #include <iostream>
 #include <iomanip>
 #include <limits>
-#include <random>
 #include <stdexcept>
 #include <vector>
 #include <string>
@@ -41,6 +43,8 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+
+#include "wyrand.hpp"
 
 /**
  * @brief Structure for a Particle Swarm with Global Swarm Topology
@@ -103,7 +107,7 @@ struct PSOSettings {
     double acceleration2 {1.49445};         //Acceleration (Social Influence) term. Defaults to 1.49445 (stability).
     double max_velocity_rate {0.15};        //Velocity clamp, as a fraction of the domain width (unit hypercube). Same meaning as pymoo's max_velocity_rate.
     double initial_velocity_rate {0.02};    //Initial velocities are uniform in [-rate, rate] (unit hypercube). 0 starts the swarm at rest.
-    unsigned long long seed {42};           //Seed for reproducibility.
+    unsigned long long seed {42};           //Seed: the whole run is one wyrand stream started from it (see pso_detail::first_draw).
     bool default_bounds {false};            //Ignore lo/hi and optimize purely in the unit hypercube.
     int threads {0};                        //OpenMP threads for the particle loop. 0 = OpenMP default (all cores).
 
@@ -182,10 +186,10 @@ using PSOIterationHook = std::function<void(int)>;
  * Uses random numbers to initialize a swarm that follows the global best topology.
  *
  * @param swarmState Input swarm state, overwritten to be initialized.
- * @param gen Random number generator for initialization (seeded ideally)
- * @param vmax Initial velocities are uniform in [-vmax, vmax]. Default 0.02, we don't want the particles to whizz around like crazy.
+ * @param seed Run seed. Initialization uses block 0 of the run's random stream (see pso_detail::first_draw).
+ * @param vmax Initial velocities are uniform in [-vmax, vmax). Default 0.02, we don't want the particles to whizz around like crazy.
  */
-void gbinitializer(GBSwarmTopology& swarmState, std::mt19937_64& gen, double vmax = 0.02);
+void gbinitializer(GBSwarmTopology& swarmState, unsigned long long seed, double vmax = 0.02);
 
 
 /**
@@ -223,28 +227,36 @@ inline int resolve_threads(int requested){
 }
 
 /**
+ * @brief Position of a particle's first random number of a block in the run's single wyrand stream.
+ *
+ * Block 0 initializes the swarm (per dimension: position, velocity), block i + 1 is iteration i (per dimension:
+ * r1, r2). Every (block, particle) pair owns one cell of 2 d numbers, numbered with the Cantor pairing
+ * (b + j)(b + j + 1) / 2 + j, a one-to-one map that needs neither the swarm size nor the iteration count.
+ * So a particle's random numbers never depend on n_particles or iterations, and the run can be recreated from
+ * the seed alone, in any order and on any thread.
+ */
+inline std::uint64_t first_draw(size_t d, std::uint64_t block, size_t n_){
+    const std::uint64_t diagonal {block + n_};
+    const std::uint64_t cell {diagonal * (diagonal + 1) / 2 + n_};   //diagonal * (diagonal + 1) is even: exact.
+    return 2 * static_cast<std::uint64_t>(d) * cell;
+}
+
+/**
  * @brief Velocity and position update of one particle mapped to physical coordinates.
  *
- * This is the main update function. 
- * Every (iteration, particle) pair gets its own generator, seeded from the run seed to keep it thread safe.
+ * This is the main update function.
+ * r1 and r2 are read straight from the run's random stream at fixed positions, so no generator is built and
+ * any thread can move any particle.
  */
 inline void update_particle(GBSwarmTopology& swarmState, size_t n_, int i, const PSOSettings& settings,
                             const std::vector<double>& lo_, const std::vector<double>& hi_, double* xphys){
 
     const size_t d {swarmState.d};
-    const unsigned long long seed {settings.seed};
     const double vmax {settings.max_velocity_rate};
 
-    //Random Number Generator.
-    //This guy takes a seed and shuffles its bits around deterministically to create a unique seed for every instance.
-    std::seed_seq seed_sequence{
-        static_cast<std::uint32_t>(seed),
-        static_cast<std::uint32_t>(seed >> 32),
-        static_cast<std::uint32_t>(i),
-        static_cast<std::uint32_t>(n_)
-    };
-    std::mt19937_64 gen_p(seed_sequence);
-    std::uniform_real_distribution<double> dist_p(0.0, 1.0);
+    //This particle's random numbers in iteration i: its cell in block i + 1 of the stream, two per dimension.
+    const std::uint64_t start {wyrand::stream_start(settings.seed)};
+    const std::uint64_t first {first_draw(d, static_cast<std::uint64_t>(i) + 1, n_)};
 
     //Loop over dimensions.
     for(size_t d_ = 0; d_ < d; d_++){
@@ -255,8 +267,8 @@ inline void update_particle(GBSwarmTopology& swarmState, size_t n_, int i, const
         double cognitive_influence = swarmState.pbest_pos[index] - swarmState.pos[index];
         double social_influence = swarmState.gbest_pos[d_] - swarmState.pos[index];
 
-        double r1 = dist_p(gen_p);
-        double r2 = dist_p(gen_p);
+        double r1 = wyrand::draw_unit(start, first + 2 * d_);
+        double r2 = wyrand::draw_unit(start, first + 2 * d_ + 1);
 
         //Velocity Update (skipped on i == 0 as a slight burn in)
         if(i != 0){
@@ -356,6 +368,13 @@ inline void validate_and_build_bounds(size_t d, const std::vector<double>& lo, c
     if(settings.optimizer_dir.empty() && (settings.save_loss || settings.save_history))
         throw std::invalid_argument("optimizer_dir must not be empty when saving files!");
 
+    //The last random number of the run sits in cell (iterations, n - 1) of the stream (see first_draw).
+    //Checked in floating point with a 2^63 limit for margin, so positions can never wrap around 2^64.
+    const long double diagonal {static_cast<long double>(settings.iterations) + static_cast<long double>(settings.particles)};
+    const long double cells {diagonal * (diagonal + 1.0L) / 2.0L + static_cast<long double>(settings.particles)};
+    if(2.0L * static_cast<long double>(d) * cells >= 0x1p63L)
+        throw std::invalid_argument("Run too large for one random stream (iterations, particles or d)!");
+
     //Create a lo_, hi_ array that is used in this optimizer.
     //It is overwritten with user passed defaults.
     lo_.assign(d, 0.0);
@@ -408,12 +427,11 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
     stats.batch = Batch;
     stats.thread_times = (!Batch && diag);
 
-    //Create the particle swarm, seed and random number generator.
+    //Create the particle swarm.
     GBSwarmTopology swarmState(n, d);
-    std::mt19937_64 gen(settings.seed);
 
     //Initialize the swarm.
-    gbinitializer(swarmState, gen, settings.initial_velocity_rate);
+    gbinitializer(swarmState, settings.seed, settings.initial_velocity_rate);
 
     //Physical coordinates of every particle (row-major, n x d) and their objective values.
     //Allocated once, each particle only ever touches its own row, so this is thread safe.

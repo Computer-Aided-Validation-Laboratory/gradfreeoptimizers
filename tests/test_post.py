@@ -9,11 +9,10 @@ import pytest
 import gfo
 from gfo import post
 from pso_testing import SwarmBests, SwarmRecorder, replay_bests
+from tolerances import CSV_RTOL
 
 N_PARTICLES = 12
 ITERATIONS = 30
-# The CSV files are written with 12 significant digits.
-CSV_RTOL = 1e-11
 
 
 @pytest.fixture
@@ -35,6 +34,7 @@ def run_2d(tmp_path: Path) -> tuple[Path, gfo.PSOResult]:
 
 
 def test_load_history_matches_the_run(run_2d: tuple[Path, gfo.PSOResult]) -> None:
+    """The best of the saved history equals the optimizer's loss history."""
     optimizer_dir, result = run_2d
     history = post.load_history(optimizer_dir)
 
@@ -47,6 +47,7 @@ def test_load_history_matches_the_run(run_2d: tuple[Path, gfo.PSOResult]) -> Non
 
 
 def test_load_history_returns_every_evaluated_point(tmp_path: Path) -> None:
+    """history.csv holds exactly the points the objective was given."""
     recorder = SwarmRecorder(gfo.problems.Ackley().evaluate)
     gfo.pso(
         recorder.evaluate,
@@ -86,6 +87,8 @@ def save_recorded_2d_run(
 
 
 def test_best_path_follows_the_optimizer(tmp_path: Path) -> None:
+    """calc_best_path follows the optimizer's global best, iteration by
+    iteration (replayed from the recorded run)."""
     history, bests = save_recorded_2d_run(tmp_path, gfo.problems.Ackley().evaluate)
     best_x, best_y = history.calc_best_path()
 
@@ -101,6 +104,11 @@ def test_best_path_follows_the_optimizer(tmp_path: Path) -> None:
     ),
 )
 def test_best_path_follows_the_optimizer_on_ties(tmp_path: Path) -> None:
+    """Known difference on exact ties, pinned with a strict xfail.
+
+    calc_best_path uses "<=" and moves to a later point on a tie, the optimizer
+    keeps the earliest best. If this starts passing, the xfail must go.
+    """
     history, bests = save_recorded_2d_run(
         tmp_path, lambda points: np.sum(np.floor(np.abs(points - 0.3) * 4.0), axis=1)
     )
@@ -111,6 +119,7 @@ def test_best_path_follows_the_optimizer_on_ties(tmp_path: Path) -> None:
 
 
 def test_load_loss_matches_the_run(run_2d: tuple[Path, gfo.PSOResult]) -> None:
+    """loss.csv read back equals the result's loss history."""
     optimizer_dir, result = run_2d
     loss = post.load_loss(optimizer_dir)
 

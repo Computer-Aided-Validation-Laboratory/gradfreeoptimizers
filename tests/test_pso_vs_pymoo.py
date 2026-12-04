@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 import gfo
+from validation_targets import VALIDATION_TARGETS, EAlgorithm, SolvableCase
 
 pytest.importorskip("pymoo")
 from pymoo.algorithms.soo.nonconvex.pso import PSO  # noqa: E402
@@ -38,8 +39,9 @@ ITERATIONS = 200
 SEEDS_BY_DIMENSION = {2: range(30), 10: range(12)}
 # Significance level of the one-sided test "gfo solves less often".
 SIGNIFICANCE = 0.01
-# Hard problems: gfo's median error / pymoo's at most this. Measured 0.6-1.1.
-MEDIAN_RATIO = 2.0
+# The algorithm under test and its measured targets (validation_targets.py).
+ALGORITHM = EAlgorithm.STANDARD_GBEST
+TARGETS = VALIDATION_TARGETS[ALGORITHM]
 
 
 def calc_fewer_successes_p_value(successes: int, reference: int, runs: int) -> float:
@@ -109,30 +111,21 @@ def calc_both_errors(name: str, d: int) -> tuple[np.ndarray, np.ndarray]:
     return np.array(gfo_errors), np.array(pymoo_errors)
 
 
-# (problem, d, tolerance on f - f_opt that counts as solved).
-SOLVABLE_CASES = [
-    ("Sphere", 2, 1e-12),
-    ("Sphere", 10, 1e-8),
-    ("Ellipsoid", 2, 1e-12),
-    ("Ellipsoid", 10, 1e-7),
-    ("Rosenbrock", 2, 1e-6),
-    ("Rastrigin", 2, 1e-6),
-    ("Ackley", 2, 1e-6),
-    ("Ackley", 10, 1e-3),
-    ("Griewank", 2, 1e-6),
-    ("Schwefel", 2, 1e-3),
-]
-
-
 @pytest.mark.parametrize(
-    ("name", "d", "tolerance"),
-    SOLVABLE_CASES,
-    ids=[f"{case[0]}-d{case[1]}" for case in SOLVABLE_CASES],
+    "case",
+    TARGETS.pymoo_solvable_cases,
+    ids=[f"{case.problem}-d{case.d}" for case in TARGETS.pymoo_solvable_cases],
 )
-def test_solves_as_often_as_pymoo(name: str, d: int, tolerance: float) -> None:
-    gfo_errors, pymoo_errors = calc_both_errors(name, d)
-    gfo_solved = int(np.count_nonzero(gfo_errors < tolerance))
-    pymoo_solved = int(np.count_nonzero(pymoo_errors < tolerance))
+def test_solves_as_often_as_pymoo(case: SolvableCase) -> None:
+    """gfo solves solvable problems as often as pymoo's PSO.
+
+    Counts the runs within the tolerance for both and fails only if gfo's
+    count is significantly lower (one-sided Fisher exact test, p below
+    SIGNIFICANCE).
+    """
+    gfo_errors, pymoo_errors = calc_both_errors(case.problem, case.d)
+    gfo_solved = int(np.count_nonzero(gfo_errors < case.tolerance))
+    pymoo_solved = int(np.count_nonzero(pymoo_errors < case.tolerance))
     p_value = calc_fewer_successes_p_value(gfo_solved, pymoo_solved, gfo_errors.size)
 
     assert p_value > SIGNIFICANCE, (
@@ -149,6 +142,7 @@ def test_solves_as_often_as_pymoo(name: str, d: int, tolerance: float) -> None:
 def test_fisher_p_value(
     successes: int, reference: int, runs: int, expected: float
 ) -> None:
+    """The Fisher test helper matches p-values worked out by hand."""
     p_value = calc_fewer_successes_p_value(successes, reference, runs)
 
     assert p_value == pytest.approx(expected, rel=2e-3)
@@ -161,6 +155,7 @@ HARD_CASES = [("Rosenbrock", 10), ("Rastrigin", 10), ("Griewank", 10), ("Schwefe
     ("name", "d"), HARD_CASES, ids=[f"{name}-d{d}" for name, d in HARD_CASES]
 )
 def test_hard_problems_as_good_as_pymoo(name: str, d: int) -> None:
+    """On hard problems gfo's median error is within a factor of pymoo's."""
     gfo_errors, pymoo_errors = calc_both_errors(name, d)
 
-    assert np.median(gfo_errors) <= MEDIAN_RATIO * np.median(pymoo_errors)
+    assert np.median(gfo_errors) <= TARGETS.pymoo_median_ratio * np.median(pymoo_errors)

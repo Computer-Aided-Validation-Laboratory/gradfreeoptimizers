@@ -13,28 +13,45 @@ positions, ``lo + u * (hi - lo) == u``.
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 
 import numpy as np
 
 import gfo
+from tolerances import CLAMP_RTOL, ROUNDING_ATOL
 
 UNIT_LO = 0.0
 UNIT_HI = 1.0
-# Velocities rebuilt from consecutive positions in [0, 1] are off by a few ulp.
-VELOCITY_ATOL = 1e-12
-# A velocity this close (relative) to the clamp counts as clamped.
-CLAMP_RTOL = 1e-9
 # Multimodal test landscape on the unit box: Rastrigin with its minimum at
 # x_k = 0.2 and a few ripples per dimension, so the swarm keeps moving.
 UNIT_RASTRIGIN = gfo.problems.Rastrigin(shift=2.0, amplitude=10.0)
 UNIT_RASTRIGIN_SCALE = 10.0
+# Kolmogorov-Smirnov critical value at a 0.1 % significance level: c / sqrt(n).
+KS_CRITICAL_FACTOR = 1.95
 
 
+class ETieRule(Enum):
+    """What a personal or global best does when a new value ties it exactly.
+
+    KEEP_EARLIEST is the optimizer's rule (strict "<"). MOVE_TO_LATEST ("<=")
+    is deliberately wrong, for the negative control of the tie test.
+    """
+
+    KEEP_EARLIEST = "keep_earliest"
+    MOVE_TO_LATEST = "move_to_latest"
+
+
+## REVIEWED
 @dataclass(slots=True)
 class SwarmRecorder:
     """Vectorized Python objective that records every batch it evaluates.
 
     Pass ``recorder.evaluate`` to ``gfo.pso``.
+
+    Only for the small test runs. Every point is kept in memory, about
+    iterations * n * d * 8 bytes (twice that while stacking), so do not use
+    it as it is to record real optimizer runs outside the tests. Use
+    ``result.loss_history`` or ``save_loss`` there instead.
 
     Attributes
     ----------
@@ -66,6 +83,7 @@ class SwarmRecorder:
         return np.stack(self.batch_values)
 
 
+## REVIEWED
 @dataclass(slots=True)
 class SwarmBests:
     """Personal and global bests after every iteration of a replayed run.
@@ -85,6 +103,7 @@ class SwarmBests:
     gbest_val: np.ndarray
 
 
+## REVIEWED
 @dataclass(slots=True)
 class SwarmSteps:
     """Every velocity update of a replayed run that can be checked.
@@ -133,7 +152,13 @@ def calc_trajectory_hash(points: np.ndarray, values: np.ndarray) -> str:
     return digest.hexdigest()
 
 
-def replay_bests(points: np.ndarray, values: np.ndarray) -> SwarmBests:
+## REVIEWED
+def replay_bests(
+    points: np.ndarray,
+    values: np.ndarray,
+    *,
+    tie_rule: ETieRule = ETieRule.KEEP_EARLIEST,
+) -> SwarmBests:
     """Rebuild the personal and global bests the way the optimizer keeps them.
 
     A best only moves on a strict improvement (so NaN never becomes a best),
@@ -146,6 +171,9 @@ def replay_bests(points: np.ndarray, values: np.ndarray) -> SwarmBests:
         Evaluated points, shape (iterations, n, d).
     values : np.ndarray
         Their values, shape (iterations, n).
+    tie_rule : ETieRule
+        What a best does on an exact tie. The optimizer keeps the earliest
+        best; MOVE_TO_LATEST only exists for the negative control test.
 
     Returns
     -------
@@ -161,12 +189,15 @@ def replay_bests(points: np.ndarray, values: np.ndarray) -> SwarmBests:
     pbest_history: np.ndarray = np.empty((n_iter, n_particles, dims))
     gbest_history: np.ndarray = np.empty((n_iter, dims))
     gbest_val_history: np.ndarray = np.empty(n_iter)
+    is_better: Callable = (
+        np.less if tie_rule is ETieRule.KEEP_EARLIEST else np.less_equal
+    )
     for ii in range(n_iter):
-        improved: np.ndarray = values[ii] < pbest_val
+        improved: np.ndarray = is_better(values[ii], pbest_val)
         pbest_val = np.where(improved, values[ii], pbest_val)
         pbest_pos = np.where(improved[:, np.newaxis], points[ii], pbest_pos)
         for jj in range(n_particles):
-            if pbest_val[jj] < gbest_val:
+            if is_better(pbest_val[jj], gbest_val):
                 gbest_val = float(pbest_val[jj])
                 gbest_pos = pbest_pos[jj].copy()
         pbest_history[ii] = pbest_pos
@@ -175,8 +206,13 @@ def replay_bests(points: np.ndarray, values: np.ndarray) -> SwarmBests:
     return SwarmBests(pbest_history, gbest_history, gbest_val_history)
 
 
+## REVIEWED
 def calc_swarm_steps(
-    points: np.ndarray, values: np.ndarray, *, starts_at_rest: bool
+    points: np.ndarray,
+    values: np.ndarray,
+    *,
+    starts_at_rest: bool,
+    tie_rule: ETieRule = ETieRule.KEEP_EARLIEST,
 ) -> SwarmSteps:
     """Collect every checkable velocity update of a run on the unit box.
 
@@ -189,13 +225,15 @@ def calc_swarm_steps(
     starts_at_rest : bool
         True if the run used ``initial_velocity_rate=0``: the velocity after
         iteration 0 is then known to be 0, otherwise it is unknown.
+    tie_rule : ETieRule
+        Passed to ``replay_bests``.
 
     Returns
     -------
     SwarmSteps
         The checkable steps, flattened.
     """
-    bests: SwarmBests = replay_bests(points, values)
+    bests: SwarmBests = replay_bests(points, values, tie_rule=tie_rule)
     is_interior: np.ndarray = (points > UNIT_LO) & (points < UNIT_HI)
     # Velocity after each iteration, NaN where a wall reflection hides it.
     velocity: np.ndarray = np.full(points.shape, np.nan)
@@ -217,6 +255,7 @@ def calc_swarm_steps(
     )
 
 
+## REVIEWED
 def find_velocity_violations(
     steps: SwarmSteps,
     *,
@@ -249,14 +288,14 @@ def find_velocity_violations(
 
     speed: np.ndarray = np.abs(steps.velocity)
     is_clamped: np.ndarray = speed >= max_velocity_rate * (1.0 - CLAMP_RTOL)
-    is_too_fast: np.ndarray = speed > max_velocity_rate + VELOCITY_ATOL
-    is_free_ok: np.ndarray = (steps.velocity >= lowest - VELOCITY_ATOL) & (
-        steps.velocity <= highest + VELOCITY_ATOL
+    is_too_fast: np.ndarray = speed > max_velocity_rate + ROUNDING_ATOL
+    is_free_ok: np.ndarray = (steps.velocity >= lowest - ROUNDING_ATOL) & (
+        steps.velocity <= highest + ROUNDING_ATOL
     )
     is_clamp_ok: np.ndarray = np.where(
         steps.velocity > 0.0,
-        highest >= max_velocity_rate - VELOCITY_ATOL,
-        lowest <= -max_velocity_rate + VELOCITY_ATOL,
+        highest >= max_velocity_rate - ROUNDING_ATOL,
+        lowest <= -max_velocity_rate + ROUNDING_ATOL,
     )
     return is_too_fast | np.where(is_clamped, ~is_clamp_ok, ~is_free_ok)
 

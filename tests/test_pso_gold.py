@@ -1,14 +1,18 @@
 """Gold regression tests: exact results that must never change by accident.
 
-- pso_gold.json: results of the original specklemimic PSO (the ground
-  truth), which the engine reproduces bit for bit. Never regenerated.
-- pso_regression_gold.json: every evaluated point (SHA-256) and the loss
-  history of runs that use every algorithm setting, from the current engine.
-  Regenerate with tests/gold/generate_regression_gold.py after a deliberate
-  change only.
+pso_regression_gold.json holds every evaluated point (SHA-256) and the loss
+history of runs that use every algorithm setting, from the current engine.
+Regenerate it with tests/gold/generate_regression_gold.py after a deliberate
+change of results only, and say so in the commit.
 
-Exact comparison: valid for the same compiler and libm, a rebuild with other
-flags (e.g. --native) may change the last bits and the trajectory.
+The independent bit-for-bit check of the engine is test_pso_rng.py (a
+pure-Python reference engine recreates runs from the seed). The original
+specklemimic ground truth was retired with the old random number generator,
+see tests/gold/archive/README.txt.
+
+Exact comparison: valid for the same libm (the objectives use sin, cos,
+exp, sqrt). The engine is built without fused multiply-add contraction, so
+--native builds give the same results.
 """
 
 import json
@@ -21,39 +25,21 @@ import gfo
 from pso_testing import SwarmRecorder, calc_trajectory_hash
 
 GOLD_DIR = Path(__file__).parent / "gold"
-TRUTH_CASES: list[dict] = json.loads((GOLD_DIR / "pso_gold.json").read_text())[
-    "cases"
-]
 REGRESSION_CASES: list[dict] = json.loads(
     (GOLD_DIR / "pso_regression_gold.json").read_text()
 )["cases"]
 
 
 @pytest.mark.parametrize(
-    "case", TRUTH_CASES, ids=[f"{c['problem']}-d{c['d']}" for c in TRUTH_CASES]
-)
-@pytest.mark.parametrize("mode", ["cpp", "batch"])
-def test_matches_the_ground_truth(case: dict, mode: str) -> None:
-    problem = getattr(gfo.cpp_problems, case["problem"])()
-    objective = problem if mode == "cpp" else problem.evaluate
-    result = gfo.pso(
-        objective,
-        problem.lo,
-        problem.hi,
-        d=case["d"],
-        n_particles=case["n_particles"],
-        iterations=case["iterations"],
-        seed=case["seed"],
-    )
-
-    assert result.best_val == case["best_val"]
-    np.testing.assert_array_equal(result.best_pos, case["best_pos"])
-
-
-@pytest.mark.parametrize(
     "case", REGRESSION_CASES, ids=[case["label"] for case in REGRESSION_CASES]
 )
 def test_matches_the_regression_gold(case: dict) -> None:
+    """Every evaluated point and loss value equals the stored regression gold.
+
+    Covers every algorithm setting. Python mode cases compare a SHA-256 of the
+    whole trajectory, C++ mode cases the results. Expected to fail after a
+    deliberate change of results (e.g. a new RNG); regenerate it then.
+    """
     if case["mode"] == "cpp":
         problem = getattr(gfo.cpp_problems, case["problem"])()
         result = gfo.pso(

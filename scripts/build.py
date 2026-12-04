@@ -103,7 +103,15 @@ def main() -> None:
     env: dict[str, str] = dict(os.environ)
     env["PATH"] = str(cxx.parent) + os.pathsep + env.get("PATH", "")
 
-    common_flags: list[str] = [CXX_STANDARD, f"-I{SRC_DIR}", "-Wall", "-Wextra"]
+    # No fused multiply-add contraction: results stay bit-identical with and
+    # without --native, and match the Python reference engine in the tests.
+    common_flags: list[str] = [
+        CXX_STANDARD,
+        f"-I{SRC_DIR}",
+        "-Wall",
+        "-Wextra",
+        "-ffp-contract=off",
+    ]
     common_flags += ["-O0", "-g"] if args.debug else ["-O3", "-DNDEBUG"]
     if args.native:
         common_flags.append("-march=native")

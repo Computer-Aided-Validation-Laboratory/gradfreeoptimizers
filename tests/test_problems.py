@@ -13,12 +13,11 @@ import pytest
 
 import gfo
 from gfo.problems import IProblem
+from tolerances import IMPLEMENTATION_RTOL, TEXTBOOK_RTOL, ULP_TOL
 
 PROBLEM_NAMES = list(gfo.problems.EXAMPLE_PROBLEMS)
 DIMS = (1, 2, 10, 30)
 N_POINTS = 128
-# Both versions use the same operation order, only libm differences remain.
-RTOL = 1e-12
 # Schwefel's constant is only exact to about 1e-11 per dimension.
 OPTIMUM_ATOL = 1e-8
 BOUND_FIELDS = ("lo", "hi")
@@ -104,38 +103,51 @@ HAND_VALUES = [
 def test_values_worked_out_by_hand(
     name: str, params: dict[str, float], point: list[float], expected: float
 ) -> None:
+    """Both versions give values worked out by hand at simple points."""
     for problem in make_problem_pair(name, **params):
         value = problem.evaluate(np.array([point]))[0]
 
-        assert value == pytest.approx(expected, rel=1e-12, abs=1e-12)
+        assert value == pytest.approx(
+            expected, rel=IMPLEMENTATION_RTOL, abs=IMPLEMENTATION_RTOL
+        )
 
 
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 @pytest.mark.parametrize("d", (1, 3, 8))
 def test_matches_the_textbook_definition(name: str, d: int) -> None:
+    """The Python version matches a plain loop of the textbook formula.
+
+    Catches a mistake made in both Python and C++, which the comparison
+    between the two cannot.
+    """
     py_problem, cpp_problem = make_problem_pair(name)
     params = {field: getattr(cpp_problem, field) for field in cpp_problem.fields}
     points = make_random_points(py_problem, d, seed=d)
     expected = [evaluate_textbook(name, point, params) for point in points]
 
     np.testing.assert_allclose(
-        py_problem.evaluate(points), expected, rtol=1e-10, atol=1e-10
+        py_problem.evaluate(points), expected, rtol=TEXTBOOK_RTOL, atol=TEXTBOOK_RTOL
     )
 
 
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 @pytest.mark.parametrize("d", DIMS)
 def test_python_matches_cpp(name: str, d: int) -> None:
+    """The Python and C++ versions agree on random points, up to libm."""
     py_problem, cpp_problem = make_problem_pair(name)
     points = make_random_points(py_problem, d, seed=d)
 
     np.testing.assert_allclose(
-        py_problem.evaluate(points), cpp_problem.evaluate(points), rtol=RTOL, atol=RTOL
+        py_problem.evaluate(points),
+        cpp_problem.evaluate(points),
+        rtol=IMPLEMENTATION_RTOL,
+        atol=IMPLEMENTATION_RTOL,
     )
 
 
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 def test_python_and_cpp_have_the_same_parameters(name: str) -> None:
+    """Both versions have the same name, minimum and default parameters."""
     py_problem, cpp_problem = make_problem_pair(name)
 
     assert py_problem.name == cpp_problem.name == name
@@ -157,6 +169,11 @@ def calc_changed_params(name: str) -> dict[str, float]:
 
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 def test_every_parameter_reaches_both_versions(name: str) -> None:
+    """Changing any parameter changes the values, the same way in both.
+
+    Each parameter is moved away from its default: the values must change,
+    still agree between Python and C++, and match the textbook formula.
+    """
     for field, value in calc_changed_params(name).items():
         default_py, _ = make_problem_pair(name)
         py_problem, cpp_problem = make_problem_pair(name, **{field: value})
@@ -166,9 +183,13 @@ def test_every_parameter_reaches_both_versions(name: str) -> None:
 
         assert not np.allclose(py_problem.evaluate(points), default_py.evaluate(points))
         np.testing.assert_allclose(
-            cpp_problem.evaluate(points), py_problem.evaluate(points), rtol=RTOL
+            cpp_problem.evaluate(points),
+            py_problem.evaluate(points),
+            rtol=IMPLEMENTATION_RTOL,
         )
-        np.testing.assert_allclose(py_problem.evaluate(points), expected, rtol=1e-10)
+        np.testing.assert_allclose(
+            py_problem.evaluate(points), expected, rtol=TEXTBOOK_RTOL
+        )
 
 
 def test_cpp_parameters_are_writable() -> None:
@@ -184,6 +205,7 @@ def test_cpp_parameters_are_writable() -> None:
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 @pytest.mark.parametrize("d", DIMS)
 def test_known_minimum(name: str, d: int) -> None:
+    """calc_x_opt is inside the default bounds and evaluates to f_opt."""
     for problem in make_problem_pair(name):
         optimum = problem.calc_x_opt(d)
 
@@ -196,6 +218,7 @@ def test_known_minimum(name: str, d: int) -> None:
 
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 def test_known_minimum_is_the_lowest_value(name: str) -> None:
+    """No random point in the domain goes below f_opt."""
     for problem in make_problem_pair(name):
         points = np.random.default_rng(0).uniform(problem.lo, problem.hi, (20000, 5))
 
@@ -204,6 +227,11 @@ def test_known_minimum_is_the_lowest_value(name: str) -> None:
 
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 def test_known_minimum_is_a_strict_local_minimum(name: str) -> None:
+    """Every nearby point in every direction is above f_opt.
+
+    Together with the test above: a wrong calc_x_opt that happens to give
+    f_opt (e.g. on a flat region) would fail here.
+    """
     py_problem, _ = make_problem_pair(name)
     d = 4
     rng = np.random.default_rng(1)
@@ -221,17 +249,22 @@ SYMMETRIC_UNDER_MIRROR = ("Sphere", "Ellipsoid", "Rastrigin", "Ackley", "Griewan
 
 @pytest.mark.parametrize("name", SYMMETRIC_UNDER_PERMUTATION)
 def test_coordinates_are_interchangeable(name: str) -> None:
+    """Problems symmetric in their coordinates ignore their order."""
     for problem in make_problem_pair(name):
         points = make_random_points(problem, 6, seed=2)
         shuffled = points[:, np.random.default_rng(3).permutation(6)]
 
         np.testing.assert_allclose(
-            problem.evaluate(shuffled), problem.evaluate(points), rtol=1e-12
+            problem.evaluate(shuffled),
+            problem.evaluate(points),
+            rtol=IMPLEMENTATION_RTOL,
         )
 
 
 @pytest.mark.parametrize("name", SYMMETRIC_UNDER_MIRROR)
 def test_mirror_image_through_the_minimum_has_the_same_value(name: str) -> None:
+    """Problems symmetric about their minimum give equal values at mirrored
+    points."""
     for problem in make_problem_pair(name):
         centre = problem.calc_x_opt(3)
         offsets = np.random.default_rng(4).uniform(-1.0, 1.0, (N_POINTS, 3))
@@ -239,7 +272,7 @@ def test_mirror_image_through_the_minimum_has_the_same_value(name: str) -> None:
         np.testing.assert_allclose(
             problem.evaluate(centre + offsets),
             problem.evaluate(centre - offsets),
-            rtol=1e-12,
+            rtol=IMPLEMENTATION_RTOL,
         )
 
 
@@ -255,6 +288,7 @@ INPUT_LAYOUTS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
 @pytest.mark.parametrize("layout", list(INPUT_LAYOUTS))
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
 def test_any_array_layout_gives_the_same_values(name: str, layout: str) -> None:
+    """Integers, float32, Fortran order, strided views and lists all work."""
     for problem in make_problem_pair(name):
         points = make_random_points(problem, 3, seed=5)
         converted = INPUT_LAYOUTS[layout](points)
@@ -263,7 +297,7 @@ def test_any_array_layout_gives_the_same_values(name: str, layout: str) -> None:
 
         assert values.shape == (N_POINTS,)
         assert values.dtype == np.float64
-        np.testing.assert_allclose(values, expected, rtol=1e-15)
+        np.testing.assert_allclose(values, expected, rtol=ULP_TOL)
 
 
 @pytest.mark.parametrize("name", PROBLEM_NAMES)
