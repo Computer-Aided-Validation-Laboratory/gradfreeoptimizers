@@ -10,8 +10,12 @@ random number generator, a changed update rule) and say so in the commit:
 
     python tests/gold/generate_regression_gold.py
 
-Like all gold results it is exact for one compiler and libm: a rebuild with
-other flags (e.g. --native) may change the last bits.
+Every case uses an objective with only + - * / (Sphere, Ellipsoid,
+Rosenbrock), so the gold is the same on every platform and numpy version:
+transcendental functions (sin, cos, exp) differ in the last bit between math
+libraries, which would make the gold test the libm instead of the engine.
+The engine is built without fused multiply-add contraction, so --native
+builds match too.
 """
 
 import json
@@ -30,7 +34,7 @@ GOLD_PATH = TESTS_DIR / "gold" / "pso_regression_gold.json"
 CASES: list[dict] = [
     {
         "label": "defaults",
-        "problem": "Rastrigin",
+        "problem": "Ellipsoid",
         "mode": "python",
         "lo": -5.12,
         "hi": 5.12,
@@ -39,10 +43,10 @@ CASES: list[dict] = [
     },
     {
         "label": "coefficients",
-        "problem": "Ackley",
+        "problem": "Rosenbrock",
         "mode": "python",
-        "lo": -32.768,
-        "hi": 32.768,
+        "lo": -5.0,
+        "hi": 10.0,
         "d": 5,
         "settings": {
             "n_particles": 24,
@@ -70,7 +74,7 @@ CASES: list[dict] = [
     },
     {
         "label": "per_dimension_bounds",
-        "problem": "Griewank",
+        "problem": "Sphere",
         "mode": "python",
         "lo": [-600.0, -300.0, -10.0, 0.0],
         "hi": [600.0, 300.0, 10.0, 50.0],
@@ -88,10 +92,10 @@ CASES: list[dict] = [
     },
     {
         "label": "cpp_high_dimension",
-        "problem": "Schwefel",
+        "problem": "Ellipsoid",
         "mode": "cpp",
-        "lo": -500.0,
-        "hi": 500.0,
+        "lo": -5.12,
+        "hi": 5.12,
         "d": 30,
         "settings": {"n_particles": 50, "iterations": 150, "seed": 9},
     },

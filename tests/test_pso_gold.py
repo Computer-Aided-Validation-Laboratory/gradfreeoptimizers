@@ -10,9 +10,9 @@ pure-Python reference engine recreates runs from the seed). The original
 specklemimic ground truth was retired with the old random number generator,
 see tests/gold/archive/README.txt.
 
-Exact comparison: valid for the same libm (the objectives use sin, cos,
-exp, sqrt). The engine is built without fused multiply-add contraction, so
---native builds give the same results.
+The cases only use objectives with + - * /, so the comparison is exact on
+every platform (checked on Windows/MinGW and Linux/GCC); see
+generate_regression_gold.py.
 """
 
 import json
