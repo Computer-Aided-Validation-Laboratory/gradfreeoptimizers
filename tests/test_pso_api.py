@@ -308,20 +308,26 @@ def test_files_written(tmp_path: Path) -> None:
     history = np.loadtxt(folder / "history.csv", delimiter=",", skiprows=1)
 
     assert (folder / "loss.csv").read_text().splitlines()[0] == "iteration,f"
-    assert (folder / "history.csv").read_text().splitlines()[0] == "iteration,x,y,f"
-    assert (folder / "domain.csv").read_text().splitlines()[1] == (
-        "-5.12,-5.12,5.12,5.12"
+    assert (folder / "history.csv").read_text().splitlines()[0] == (
+        "iteration,particle,x0,x1,f"
     )
+    assert (folder / "domain.csv").read_text().splitlines() == [
+        "dim,lo,hi",
+        "0,-5.12,5.12",
+        "1,-5.12,5.12",
+    ]
     np.testing.assert_array_equal(loss[:, 0], np.arange(SMALL["iterations"]))
     np.testing.assert_allclose(loss[:, 1], result.loss_history, rtol=CSV_RTOL)
     # history.csv holds every point the objective was given, in order.
     iterations = np.repeat(np.arange(SMALL["iterations"]), SMALL["n_particles"])
+    particles = np.tile(np.arange(SMALL["n_particles"]), SMALL["iterations"])
     np.testing.assert_array_equal(history[:, 0], iterations)
+    np.testing.assert_array_equal(history[:, 1], particles)
     np.testing.assert_allclose(
-        history[:, 1:3], recorder.stack_points().reshape(-1, 2), rtol=CSV_RTOL
+        history[:, 2:4], recorder.stack_points().reshape(-1, 2), rtol=CSV_RTOL
     )
     np.testing.assert_allclose(
-        history[:, 3], recorder.stack_values().ravel(), rtol=CSV_RTOL, atol=1e-300
+        history[:, 4], recorder.stack_values().ravel(), rtol=CSV_RTOL, atol=1e-300
     )
 
 
@@ -354,22 +360,26 @@ def test_no_files_unless_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert list(tmp_path.iterdir()) == []
 
 
-def test_history_only_for_two_dimensions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("d", [1, 3, 7])
+def test_history_is_saved_for_any_dimension(tmp_path: Path, d: int) -> None:
+    """One position column per dimension and one bounds row per dimension."""
     problem = gfo.problems.Sphere()
     gfo.pso(
         problem.evaluate,
         problem.lo,
         problem.hi,
-        d=3,
+        d=d,
         run_dir=tmp_path,
-        save_loss=True,
         save_history=True,
         **SMALL,
     )
+    folder = tmp_path / "optimizer"
+    lines = (folder / "history.csv").read_text().splitlines()
+    position_columns = ",".join(f"x{k}" for k in range(d))
 
-    assert (tmp_path / "optimizer" / "loss.csv").is_file()
-    assert not (tmp_path / "optimizer" / "history.csv").exists()
-    assert not (tmp_path / "optimizer" / "domain.csv").exists()
+    assert lines[0] == f"iteration,particle,{position_columns},f"
+    assert len(lines) == 1 + SMALL["iterations"] * SMALL["n_particles"]
+    assert len((folder / "domain.csv").read_text().splitlines()) == 1 + d
 
 
 @pytest.mark.parametrize("mode", ["cpp", "batch"])

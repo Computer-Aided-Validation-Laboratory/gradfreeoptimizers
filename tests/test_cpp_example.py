@@ -85,5 +85,6 @@ def test_post_reads_the_cpp_files(
         animation_format=None,
     )
 
-    assert len(saved) == 4
+    # Loss curve, trajectories, two contours and the space-time plot.
+    assert len(saved) == 5
     assert all(path.stat().st_size > 0 for path in saved)

@@ -139,7 +139,7 @@ struct PSOSettings {
     std::string run_dir {""};               //Run folder the optimizer folder is created in.
     std::string optimizer_dir {"optimizer"};//Name of the optimizer folder inside run_dir.
     bool save_loss {false};                 //Save the global best value of every iteration to loss.csv (columns: iteration, f).
-    bool save_history {false};              //2D only: save every particle of every iteration to history.csv (iteration, x, y, f) and the bounds to domain.csv.
+    bool save_history {false};              //Save every particle of every iteration to history.csv (iteration, particle, x0 ... x{d-1}, f) and the bounds to domain.csv (dim, lo, hi). Any d. The file has n * iterations rows of d + 3 values: slow and large for big runs.
 };
 
 
@@ -176,16 +176,6 @@ struct PSOResult {
     std::vector<double> loss_history;   //Global best value after every iteration.
     long long evaluations {0};          //Number of objective evaluations.
     PSODiagnostics diagnostics;         //Timings of the run.
-};
-
-
-/**
- * @brief One particle of a 2D run as it is saved in the history file: the two physical coordinates and the objective value.
- */
-struct PSOHistoryPoint {
-    double x;
-    double y;
-    double f;
 };
 
 
@@ -467,22 +457,25 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
     //All optimizer files go in <run_dir>/<optimizer_dir>/, so they sit next to the rest of the run's data.
     const std::filesystem::path optimizerDir {std::filesystem::path(settings.run_dir) / settings.optimizer_dir};
 
-    //Setup history and domain tracking for 2D.
-    //This will create a file if it doesn't exist, but if the folder doesn't exist it will throw an error.
-    const bool trackHistory {d == 2 && settings.save_history};
+    //Particle history (any dimension): history.csv holds every particle of every iteration in physical coordinates,
+    //one row per (iteration, particle): iteration, particle, x0 ... x{d-1}, f. domain.csv holds the bounds, one row
+    //per dimension: dim, lo, hi. Writing n * iterations rows costs time and disk space, so it is opt-in.
+    const bool trackHistory {settings.save_history};
     std::ofstream histFile;
     if(trackHistory){
         std::filesystem::create_directories(optimizerDir);
         histFile.open(optimizerDir / "history.csv");
         if(!histFile) throw std::runtime_error("Could not open " + (optimizerDir / "history.csv").string());
         histFile << std::setprecision(12);
-        histFile << "iteration,x,y,f\n";
+        histFile << "iteration,particle";
+        for(size_t k = 0; k < d; k++) histFile << ",x" << k;
+        histFile << ",f\n";
 
         std::ofstream domFile(optimizerDir / "domain.csv");
         if(!domFile) throw std::runtime_error("Could not open " + (optimizerDir / "domain.csv").string());
         domFile << std::setprecision(12);
-        domFile << "lo_x,lo_y,hi_x,hi_y\n";
-        domFile << lo_[0] << "," << lo_[1] << "," << hi_[0] << "," << hi_[1] << "\n";
+        domFile << "dim,lo,hi\n";
+        for(size_t k = 0; k < d; k++) domFile << k << "," << lo_[k] << "," << hi_[k] << "\n";
     }
 
     //Start banner.
@@ -498,12 +491,9 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
         std::cout << " | Bounds = " << (settings.default_bounds ? "unit hypercube" : "physical")
                   << " | Diagnostics = " << (diag ? "on" : "off");
         if(settings.save_loss || trackHistory) std::cout << " | Output folder = " << optimizerDir.string();
-        if(settings.save_history && d != 2) std::cout << " | history.csv skipped (only saved for d = 2)";
+        if(trackHistory) std::cout << " | history.csv: " << n * static_cast<size_t>(it) << " rows of " << d + 3 << " values";
         std::cout << " |\n" << line << std::endl;
     }
-
-    std::vector<PSOHistoryPoint> iterationPoints;
-    if(trackHistory) iterationPoints.resize(n);
 
     //Diagnostics window (reset every diag_interval iterations).
     PSODiagnostics window;
@@ -576,13 +566,12 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
             best_s += seconds_between(iter_start, t_best) - swarm_s - evaluate_s;
         }
 
-        // Append iteration history to CSV file
+        //Append this iteration's particles to the history file (physical coordinates, exactly what was evaluated).
         if(trackHistory){
             for(size_t n_ = 0; n_ < n; n_++){
-                iterationPoints[n_] = {xphys[n_ * d], xphys[n_ * d + 1], fvals[n_]};
-            }
-            for(const auto& p : iterationPoints){
-                histFile << i << "," << p.x << "," << p.y << "," << p.f << "\n";
+                histFile << i << "," << n_;
+                for(size_t k = 0; k < d; k++) histFile << "," << xphys[n_ * d + k];
+                histFile << "," << fvals[n_] << "\n";
             }
         }
 
@@ -770,7 +759,7 @@ PSOResult run_pso_batch(BatchObjective f, size_t d, const std::vector<double>& l
  * Kept so existing code still compiles. It forwards to run_pso, see PSOSettings for what every argument means.
  *
  * @param optimizer_name Run folder the optimizer files are saved in (inside its optimizer/ subfolder).
- *                       2D runs also save history.csv (iteration, x, y, f for every particle) and domain.csv (the bounds) when this is set.
+ *                       history.csv (every particle of every iteration) and domain.csv (the bounds) are also saved when this is set.
  *                       If empty, only the loss history is saved, to ./optimizer/.
  * @param loss_history Save the global best value of every iteration to <optimizer_name>/optimizer/loss.csv (columns: iteration, f).
  * @return PSOResult

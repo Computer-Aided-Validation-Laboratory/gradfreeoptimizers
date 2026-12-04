@@ -3,13 +3,14 @@
 Example
 -------
     python scripts/plot_optimizer.py -r run1
-    python scripts/plot_optimizer.py -r run1 --xlabel "Size (px)" --ylabel "Ratio"
+    python scripts/plot_optimizer.py -r run1 --labels "Size (px)" "Ratio"
     python scripts/plot_optimizer.py -r run1 --no-animations
+    python scripts/plot_optimizer.py -r run1 --max-frames 60 --fps 20
 
 Reads ``run1/optimizer/`` (written by ``gfo.pso(..., run_dir="run1",
 save_loss=True, save_history=True)`` or the C++ optimizer) and saves the
-figures to ``run1_post/optimizer/``. Runs with more than 2 parameters only get
-the loss curve.
+figures to ``run1_post/optimizer/``. Which figures a run gets depends on its
+dimension (see ``gfo.post.save_optimizer_figures``).
 """
 
 import argparse
@@ -50,15 +51,41 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Output folder (default: <run-dir>_post/optimizer).",
     )
-    parser.add_argument("--xlabel", default="x", help="Label of the first parameter.")
-    parser.add_argument("--ylabel", default="y", help="Label of the second parameter.")
     parser.add_argument(
-        "--no-static", action="store_true", help="Skip the static 2D figures."
+        "--labels",
+        nargs="+",
+        default=None,
+        help="One label per parameter (default: x, y, z for d <= 3, else x0...).",
+    )
+    parser.add_argument(
+        "--no-static", action="store_true", help="Skip the static history figures."
     )
     parser.add_argument(
         "--no-animations",
         action="store_true",
         help="Skip the animations (they are the slow part).",
+    )
+    parser.add_argument(
+        "--max-frames",
+        type=int,
+        default=post.AnimationSettings().max_frames,
+        help="Most frames per animation (render time grows with it, default: "
+        "%(default)s).",
+    )
+    parser.add_argument(
+        "--fps",
+        type=float,
+        default=post.AnimationSettings().fps,
+        help="Animation playback speed (default: %(default)s fps).",
+    )
+    parser.add_argument(
+        "--cloud-opacity",
+        type=float,
+        nargs=2,
+        metavar=("WORST", "BEST"),
+        default=post.AnimationSettings().cloud_opacity,
+        help="3D runs: opacity of the explored-point cloud for the worst and best "
+        "point, in [0, 1] (default: %(default)s; try 0.15 0.9 for full colour).",
     )
     parser.add_argument(
         "--format",
@@ -85,9 +112,14 @@ def main(argv: list[str] | None = None) -> int:
     saved: list[Path] = post.save_optimizer_figures(
         run_dir / args.optimizer_dir,
         output_dir,
-        labels=(args.xlabel, args.ylabel),
+        labels=None if args.labels is None else tuple(args.labels),
         include_static=not args.no_static,
         animation_format=animation_format,
+        animation=post.AnimationSettings(
+            max_frames=args.max_frames,
+            fps=args.fps,
+            cloud_opacity=tuple(args.cloud_opacity),
+        ),
     )
     for path in saved:
         print(f"Saved: {path}")
