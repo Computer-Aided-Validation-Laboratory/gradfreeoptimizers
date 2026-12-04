@@ -38,16 +38,16 @@ This has three effects:
 
 ### 1.2 Initialization
 
-For every particle $i = 1, \dots, n$ and dimension $k$:
+For each particle $i \in \{1, \dots, n\}$ and dimension $k$:
 
 $$
 u_{ik}^{(0)} \sim \mathcal{U}[0, 1), \qquad
-v_{ik}^{(0)} \sim \mathcal{U}[-v_0, v_0),
+v_{ik}^{(0)} \sim \mathcal{U}[-v_0, v_0).
 $$
 
-where $v_0 = \texttt{initial_velocity_rate}$.
+Here, $v_0$ is the `initial_velocity_rate` setting.
 
-Personal bests start at $+\infty$. The global best starts at $+\infty$.
+Personal best values start at $+\infty$, and the global best value starts at $+\infty$.
 
 ### 1.3 One iteration
 
