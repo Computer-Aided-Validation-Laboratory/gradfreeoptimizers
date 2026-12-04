@@ -294,3 +294,4 @@ v0.1 contains one optimizer (global-best PSO), seven example problems, post-proc
 
 MIT. See [LICENSE](LICENSE). Author: Lavya D. Ghanwat.
 <!-- TODO: citation (CITATION.cff) if you want gfo to be citable. -->
+Readme
