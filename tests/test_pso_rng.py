@@ -337,9 +337,14 @@ def test_particles_do_not_depend_on_the_swarm_size() -> None:
 
 
 def record_hash(seed: int) -> str:
-    """Trajectory hash of a short unit-box run."""
+    """Trajectory hash of a short unit-box run on the CPU parallel backend."""
     recorder, _ = record_unit_run(
-        evaluate_unit_rastrigin, 3, n_particles=12, iterations=40, seed=seed
+        evaluate_unit_rastrigin,
+        3,
+        n_particles=12,
+        iterations=40,
+        seed=seed,
+        backend=gfo.EBackend.CPU_PARALLEL,
     )
     return calc_trajectory_hash(recorder.stack_points(), recorder.stack_values())
 

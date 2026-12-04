@@ -2,8 +2,10 @@
 
 The regression gold pins every point evaluated by a few runs that between
 them use every algorithm setting, bit for bit (SHA-256 of the trajectory),
-plus their loss histories. tests/gold/pso_gold.json, the ground truth from
-the original specklemimic optimizer, is separate and never regenerated.
+plus their loss histories. The ground truth of the original specklemimic
+optimizer was retired with the old random number generator and is kept in
+tests/gold/archive/ (never regenerated); the independent bit-for-bit check
+of the engine is now tests/reference_engine.py (see test_pso_rng.py).
 
 Regenerate only after a deliberate change of the optimizer's results (a new
 random number generator, a changed update rule) and say so in the commit:

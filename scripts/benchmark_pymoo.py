@@ -2,10 +2,20 @@
 
 Three backends run the same example problems with the same budget:
 
-- ``pymoo``   pymoo's PSO (pure Python), evaluating the Python example problem.
-- ``gfo-py``  gfo's C++ PSO, evaluating the SAME Python example problem.
-- ``gfo-cpp`` gfo's C++ PSO, evaluating the C++ twin of the problem (the whole
-              run stays in C++, particles evaluated in parallel).
+- ``pymoo``       pymoo's PSO (pure Python), evaluating the Python example
+                  problem.
+- ``gfo-py``      gfo's C++ PSO, evaluating the SAME Python example problem.
+- ``gfo-cpp``     gfo's C++ PSO, evaluating the C++ twin of the problem (the
+                  whole run stays in C++).
+- ``gfo-py-par``  gfo-py with the CPU parallel backend (particle update on
+                  ``--threads`` threads, default all cores).
+- ``gfo-cpp-par`` gfo-cpp with the CPU parallel backend (update and objective
+                  on all cores).
+
+A serial gfo backend and its parallel twin (gfo-py and gfo-py-par, gfo-cpp and
+gfo-cpp-par) visit exactly the same points (bit-identical results); only their
+time differs. gfo-py and gfo-cpp evaluate different implementations of the
+objective (numpy and C++, equal to about 1e-12), so their runs may differ.
 
 ``--mode`` picks how the Python objective is called:
 
@@ -17,7 +27,7 @@ Three backends run the same example problems with the same budget:
 
 What is kept equal so the comparison is fair:
 
-- Budget: ``n = 20 + 2 d`` particles and ``iterations`` iterations, i.e.
+- Budget: ``n = max(20, 10 d)`` particles and ``iterations`` iterations, i.e.
   ``n * iterations`` evaluations for every backend. The evaluation count each
   backend reports, and the points the Python objective really evaluated, are
   checked after every run and mismatches are flagged.
@@ -38,15 +48,20 @@ velocities (gfo: uniform in +/- initial_velocity_rate, pymoo: uniform in
 [0, V_max)), the first evaluation (gfo moves the swarm once before it,
 pymoo evaluates the initial positions), and boundary handling (gfo: clamp and
 reflect the velocity, pymoo: resample, then random repair). pymoo is single
-threaded, gfo uses ``--threads`` threads (0 = all cores, the default; use
-``--threads 1`` for a single core comparison).
+threaded, and so are gfo-py and gfo-cpp; the ``-par`` backends use all cores
+(or ``--threads N``).
+
+Convergence: the best value found so far after every iteration is recorded
+for every run (gfo's loss history, a per-generation callback for pymoo) and
+saved to ``convergence.npz``. The callback only reads pymoo's current best,
+a negligible cost next to a pymoo generation.
 
 Usage
 -----
     python scripts/benchmark_pymoo.py --quick
     python scripts/benchmark_pymoo.py
     python scripts/benchmark_pymoo.py --mode elementwise --dims 2 10 --runs 10
-    python scripts/benchmark_pymoo.py --only Rastrigin Ackley --threads 1
+    python scripts/benchmark_pymoo.py --only Rastrigin Ackley --threads 8
 
 Results (per run CSV, summary CSV, configuration and figures) are saved to
 ``benchmark_results/<timestamp>_<mode>/`` unless ``--no-save`` is given.
@@ -79,6 +94,7 @@ from gfo.problems import IProblem
 try:
     import pymoo
     from pymoo.algorithms.soo.nonconvex.pso import PSO
+    from pymoo.core.callback import Callback
     from pymoo.core.problem import ElementwiseProblem, Problem
     from pymoo.operators.sampling.lhs import LHS
     from pymoo.operators.sampling.rnd import FloatRandomSampling
@@ -100,8 +116,8 @@ ACCELERATION2 = DEFAULT_ACCELERATION
 # Fraction of the domain width, the same meaning in both libraries.
 MAX_VELOCITY_RATE = DEFAULT_MAX_VELOCITY_RATE
 SEED_BASE = 1000  # Run r uses seed SEED_BASE + r for every backend.
-BASE_PARTICLES = 20  # n = BASE_PARTICLES + PARTICLES_PER_DIM * d.
-PARTICLES_PER_DIM = 2
+MIN_PARTICLES = 20  # n = max(MIN_PARTICLES, PARTICLES_PER_DIM * d).
+PARTICLES_PER_DIM = 10
 
 QUICK_ITERATIONS = 200
 QUICK_RUNS = 3
@@ -131,6 +147,8 @@ class EBackend(Enum):
     PYMOO = "pymoo"
     GFO_PY = "gfo-py"
     GFO_CPP = "gfo-cpp"
+    GFO_PY_PAR = "gfo-py-par"
+    GFO_CPP_PAR = "gfo-cpp-par"
 
 
 class EObjectiveMode(Enum):
@@ -141,6 +159,9 @@ class EObjectiveMode(Enum):
 
 
 REFERENCE_BACKEND = EBackend.PYMOO
+# Backends whose objective is the C++ problem (no Python objective to count).
+CPP_OBJECTIVE_BACKENDS = (EBackend.GFO_CPP, EBackend.GFO_CPP_PAR)
+PARALLEL_BACKENDS = (EBackend.GFO_PY_PAR, EBackend.GFO_CPP_PAR)
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +177,7 @@ class BenchmarkConfig:
     problems: tuple[str, ...] = tuple(gfo.problems.EXAMPLE_PROBLEMS)
     backends: tuple[EBackend, ...] = tuple(EBackend)
     mode: EObjectiveMode = EObjectiveMode.VECTORIZED
-    threads: int = 0
+    threads: int | None = None  # Threads of the -par backends, None = all.
     inertia: float = INERTIA
     acceleration1: float = ACCELERATION1
     acceleration2: float = ACCELERATION2
@@ -227,6 +248,8 @@ class BenchmarkCase:
     f_opt: float
     optimum_check: float = math.nan
     records: list[RunRecord] = field(default_factory=list)
+    # Best value found so far after every iteration, one array per run.
+    convergence: dict[EBackend, list[np.ndarray]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -238,6 +261,7 @@ class BackendRun:
     objective_points: int  # Points the Python objective evaluated (-1: gfo-cpp).
     seconds: float
     objective_seconds: float  # NaN when not measured.
+    best_so_far: np.ndarray  # Best value after every iteration, (iterations,).
 
 
 # ---------------------------------------------------------------------------
@@ -315,11 +339,23 @@ class PymooElementwiseProblem(ElementwiseProblem):
         out["F"] = self.counted.evaluate_point(x)
 
 
+class BestSoFarCallback(Callback):
+    """Records pymoo's best value after every generation (pymoo needs a
+    subclass of Callback)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.best: list[float] = []
+
+    def notify(self, algorithm: PSO) -> None:
+        self.best.append(float(np.min(algorithm.opt.get("F"))))
+
+
 # ---------------------------------------------------------------------------
 # BACKENDS.
 def calc_swarm_size(d: int) -> int:
     """Calculate the swarm size for dimension ``d`` (grows with the dimension)."""
-    return BASE_PARTICLES + PARTICLES_PER_DIM * d
+    return max(MIN_PARTICLES, PARTICLES_PER_DIM * d)
 
 
 def make_case(name: str, d: int) -> BenchmarkCase:
@@ -359,6 +395,7 @@ def run_backend(
         else:
             problem = PymooElementwiseProblem(counted, case.d, case.lo, case.hi)
         sampling = LHS() if config.pymoo_lhs else FloatRandomSampling()
+        callback = BestSoFarCallback()
         algorithm = PSO(
             pop_size=case.n,
             sampling=sampling,
@@ -374,13 +411,18 @@ def run_backend(
             algorithm,
             termination=("n_gen", iterations),
             seed=seed,
+            callback=callback,
             verbose=False,
         )
         best = float(np.atleast_1d(result.F)[0])
         evaluations = int(result.algorithm.evaluator.n_eval)
+        best_so_far = np.array(callback.best)
     else:
-        if backend is EBackend.GFO_CPP:
-            # C++ problems are evaluated in C++, one particle per thread task.
+        gfo_backend = gfo.EBackend.SERIAL
+        if backend in PARALLEL_BACKENDS:
+            gfo_backend = gfo.EBackend.CPU_PARALLEL
+        if backend in CPP_OBJECTIVE_BACKENDS:
+            # C++ problems are evaluated in C++, the whole run stays in C++.
             objective = case.cpp_problem
             uses_vectorized = True
         elif is_vectorized:
@@ -402,16 +444,23 @@ def run_backend(
             max_velocity_rate=config.max_velocity_rate,
             seed=seed,
             vectorized=uses_vectorized,
-            threads=config.threads,
+            backend=gfo_backend,
+            threads=config.threads if backend in PARALLEL_BACKENDS else None,
         )
         best = float(gfo_result.best_val)
         evaluations = int(gfo_result.evaluations)
+        best_so_far = gfo_result.loss_history
     seconds: float = time.perf_counter() - start
 
-    if backend is EBackend.GFO_CPP:
-        return BackendRun(best, evaluations, -1, seconds, math.nan)
+    if backend in CPP_OBJECTIVE_BACKENDS:
+        return BackendRun(best, evaluations, -1, seconds, math.nan, best_so_far)
     return BackendRun(
-        best, evaluations, counted.points, seconds, counted.calc_measured_seconds()
+        best,
+        evaluations,
+        counted.points,
+        seconds,
+        counted.calc_measured_seconds(),
+        best_so_far,
     )
 
 
@@ -507,6 +556,9 @@ def run_case(config: BenchmarkConfig, case: BenchmarkCase, *, verbose: bool) -> 
                 budget_ok=budget_ok,
             )
             case.records.append(record)
+            case.convergence.setdefault(backend, []).append(
+                result.best_so_far - case.f_opt
+            )
             if not verbose and budget_ok:
                 continue
 
@@ -520,7 +572,7 @@ def run_case(config: BenchmarkConfig, case: BenchmarkCase, *, verbose: bool) -> 
                     f"saw {record.objective_points}, expected {expected}"
                 )
             print(
-                f"  [run {run + 1:2d}/{config.runs}] {backend.value:<8}"
+                f"  [run {run + 1:2d}/{config.runs}] {backend.value:<11}"
                 f"| best = {record.best_val:11.4e} | error = {error:10.2e} "
                 f"| time = {record.seconds:8.3f}s{objective_text}{budget_text}"
             )
@@ -703,8 +755,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--threads",
         type=int,
-        default=0,
-        help="gfo OpenMP threads, 0 = all cores (default). pymoo uses one.",
+        default=None,
+        help="Threads of the -par backends (default: all cores).",
     )
     parser.add_argument(
         "--tol", type=float, default=TOL, help=f"Success tolerance (default {TOL})."
@@ -771,11 +823,12 @@ def main(argv: list[str] | None = None) -> int:
     is_invalid: bool = (
         config.iterations < 1
         or config.runs < 1
-        or config.threads < 0
+        or (config.threads is not None and config.threads < 1)
         or min(config.dims) < 1
     )
     if is_invalid:
-        parser.error("iterations, runs and dims must be >= 1 and threads >= 0")
+        parser.error("iterations, runs, dims and threads must be >= 1")
+    parallel_threads: int = config.threads or gfo.MAX_THREADS
 
     environment: dict[str, object] = {
         "date": datetime.now().isoformat(timespec="seconds"),
@@ -787,7 +840,7 @@ def main(argv: list[str] | None = None) -> int:
         "gfo": gfo.__version__,
         "gfo_openmp": gfo.OPENMP,
         "gfo_max_threads": gfo.MAX_THREADS,
-        "gfo_threads_used": config.threads or gfo.MAX_THREADS,
+        "gfo_parallel_threads": parallel_threads,
     }
 
     backend_list: str = " vs ".join(backend.value for backend in config.backends)
@@ -802,7 +855,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Iterations = {config.iterations} | Runs per test = {config.runs} "
         f"| Success tolerance = {config.tol} | Dimensions = {list(config.dims)} "
-        f"| Particles = {BASE_PARTICLES} + {PARTICLES_PER_DIM} d"
+        f"| Particles = max({MIN_PARTICLES}, {PARTICLES_PER_DIM} d)"
     )
     print(
         f"Inertia = {config.inertia} | Acceleration 1 = {config.acceleration1} "
@@ -812,8 +865,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"pymoo {pymoo.__version__} (1 thread) | gfo {gfo.__version__} "
-        f"({environment['gfo_threads_used']} of {gfo.MAX_THREADS} threads, "
-        f"OpenMP {openmp_text}) | Python {environment['python']} "
+        f"(serial, -par backends on {parallel_threads} of {gfo.MAX_THREADS} "
+        f"threads, OpenMP {openmp_text}) | Python {environment['python']} "
         f"| numpy {np.__version__}"
     )
     print("-" * LINE_WIDTH)
@@ -832,6 +885,8 @@ def main(argv: list[str] | None = None) -> int:
     start: float = time.perf_counter()
     records: list[RunRecord] = []
     summaries: list[BackendSummary] = []
+    # convergence: "problem|d|backend" -> errors, shape (runs, iterations).
+    convergence: dict[str, np.ndarray] = {}
     for d in config.dims:
         for name in config.problems:
             case: BenchmarkCase = make_case(name, d)
@@ -839,6 +894,8 @@ def main(argv: list[str] | None = None) -> int:
             case_summaries: list[BackendSummary] = summarize_case(config, case)
             records.extend(case.records)
             summaries.extend(case_summaries)
+            for backend, curves in case.convergence.items():
+                convergence[f"{name}|{d}|{backend.value}"] = np.stack(curves)
 
             for summary in case_summaries:
                 is_contender: bool = summary.backend is not REFERENCE_BACKEND
@@ -854,9 +911,9 @@ def main(argv: list[str] | None = None) -> int:
                     objective_text = f" (objective {summary.objective_seconds:7.3f}s)"
                 budget_text = "" if summary.budget_ok else "  !! BUDGET MISMATCH"
                 print(
-                    f"{case.name:<11}| d = {case.d:2d} | n = {case.n:3d} "
+                    f"{case.name:<11}| d = {case.d:3d} | n = {case.n:4d} "
                     f"| f(x*) check = {case.optimum_check:8.1e} "
-                    f"| {summary.backend.value:<8}"
+                    f"| {summary.backend.value:<11}"
                     f"| success = {summary.successes:2d}/{config.runs} "
                     f"| median err = {summary.median_error:9.2e} "
                     f"| worst err = {summary.worst_error:9.2e} "
@@ -900,6 +957,7 @@ def main(argv: list[str] | None = None) -> int:
         output_dir.mkdir(parents=True, exist_ok=True)
         write_csv(output_dir / "runs.csv", records)
         write_csv(output_dir / "summary.csv", summaries)
+        np.savez_compressed(output_dir / "convergence.npz", **convergence)
         config_values: dict[str, object] = asdict(config)
         config_values["backends"] = [backend.value for backend in config.backends]
         config_values["mode"] = config.mode.value

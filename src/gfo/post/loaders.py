@@ -8,8 +8,11 @@ import numpy as np
 from gfo.post.constants import (
     DOMAIN_COLUMNS,
     DOMAIN_FILENAME,
-    HISTORY_COLUMNS,
     HISTORY_FILENAME,
+    HISTORY_ITERATION_COLUMN,
+    HISTORY_LOSS_COLUMN,
+    HISTORY_PARTICLE_COLUMN,
+    HISTORY_POSITION_PREFIX,
     LOSS_COLUMNS,
     LOSS_FILENAME,
 )
@@ -17,49 +20,52 @@ from gfo.post.constants import (
 
 @dataclass(slots=True)
 class OptimizerHistory:
-    """Every particle position and loss of a 2D optimizer run.
+    """Every particle position and loss of an optimizer run (any dimension).
 
     Attributes
     ----------
     iterations : np.ndarray
         Iteration numbers, shape (n_iter,).
-    x, y, f : np.ndarray
-        Particle coordinates and loss, shape (n_iter, n_particles). Axis 0 is
-        the iteration, axis 1 the particle.
-    domain : tuple of float
-        Search bounds ``(x_lo, x_hi, y_lo, y_hi)``.
+    positions : np.ndarray
+        Particle positions in physical coordinates, shape
+        (n_iter, n_particles, d). Axis 0 is the iteration, axis 1 the
+        particle, axis 2 the coordinate.
+    f : np.ndarray
+        Loss of every particle, shape (n_iter, n_particles).
+    lo, hi : np.ndarray
+        Search bounds, shape (d,) each.
     """
 
     iterations: np.ndarray
-    x: np.ndarray
-    y: np.ndarray
+    positions: np.ndarray
     f: np.ndarray
-    domain: tuple[float, float, float, float]
+    lo: np.ndarray
+    hi: np.ndarray
+
+    def calc_dimension(self) -> int:
+        """Number of optimized parameters, d."""
+        return int(self.positions.shape[2])
 
     def calc_best_so_far(self) -> np.ndarray:
         """Calculate the global best loss after each iteration, shape (n_iter,)."""
         return np.minimum.accumulate(self.f.min(axis=1))
 
-    def calc_best_path(self) -> tuple[np.ndarray, np.ndarray]:
+    def calc_best_path(self) -> np.ndarray:
         """Calculate the global best position after each iteration.
 
         Returns
         -------
-        (np.ndarray, np.ndarray)
-            x and y of the global best, shape (n_iter,) each.
+        np.ndarray
+            Position of the global best, shape (n_iter, d).
         """
-
-        #Type hinting for clarity, not for performance. The arrays are small enough that the overhead of np.arange and np.argmin is negligible.
         rows: np.ndarray = np.arange(self.f.shape[0])
         best_particle: np.ndarray = np.argmin(self.f, axis=1)
-        iter_x: np.ndarray = self.x[rows, best_particle]
-        iter_y: np.ndarray = self.y[rows, best_particle]
         iter_best: np.ndarray = self.f[rows, best_particle]
 
         # Hold the previous best position until an iteration improves on it.
         improved: np.ndarray = iter_best <= np.minimum.accumulate(iter_best)
         last_improved: np.ndarray = np.maximum.accumulate(np.where(improved, rows, 0))
-        return iter_x[last_improved], iter_y[last_improved]
+        return self.positions[rows, best_particle][last_improved]
 
 
 @dataclass(slots=True)
@@ -118,53 +124,81 @@ def read_csv_columns(path: Path, columns: tuple[str, ...]) -> np.ndarray:
 
 
 def load_history(optimizer_dir: Path) -> OptimizerHistory:
-    """Load the particle history of a 2D run.
+    """Load the particle history of a run (any dimension).
 
     Inputs
     ------
     optimizer_dir : Path
         Optimizer folder of the run, ``<run_dir>/<optimizer_dir>``, holding
         ``history.csv`` and ``domain.csv`` (written by
-        ``gfo.pso(..., save_history=True)`` for 2D runs only).
+        ``gfo.pso(..., save_history=True)``).
 
     Returns
     -------
     OptimizerHistory
-        Every particle of every iteration, sorted by iteration.
+        Every particle of every iteration, sorted by iteration and particle.
 
     Raises
     ------
     FileNotFoundError
         If ``history.csv`` or ``domain.csv`` does not exist.
     ValueError
-        If a file is malformed, or the particle count changes between
-        iterations.
+        If a file is malformed, the particle count changes between
+        iterations, or the bounds do not match the positions.
     """
-    # table: shape=(n_iter * n_particles, 4), columns HISTORY_COLUMNS.
-    table: np.ndarray = read_csv_columns(
-        Path(optimizer_dir) / HISTORY_FILENAME, HISTORY_COLUMNS
+    folder = Path(optimizer_dir)
+    history_path: Path = folder / HISTORY_FILENAME
+    with history_path.open() as handle:
+        header: list[str] = [name.strip() for name in handle.readline().split(",")]
+    position_columns: list[str] = []
+    while f"{HISTORY_POSITION_PREFIX}{len(position_columns)}" in header:
+        position_columns.append(f"{HISTORY_POSITION_PREFIX}{len(position_columns)}")
+    if not position_columns:
+        raise ValueError(
+            f"{history_path} has no position columns "
+            f"({HISTORY_POSITION_PREFIX}0, {HISTORY_POSITION_PREFIX}1, ...), "
+            f"found {header}"
+        )
+    columns: tuple[str, ...] = (
+        HISTORY_ITERATION_COLUMN,
+        HISTORY_PARTICLE_COLUMN,
+        *position_columns,
+        HISTORY_LOSS_COLUMN,
     )
-    order: np.ndarray = np.argsort(table[:, 0], kind="stable")
-    table = table[order]
+    # table: shape=(n_iter * n_particles, d + 3), columns in the order above.
+    table: np.ndarray = read_csv_columns(history_path, columns)
+    table = table[np.lexsort((table[:, 1], table[:, 0]))]
 
     iterations, counts = np.unique(table[:, 0], return_counts=True)
     if np.any(counts != counts[0]):
         raise ValueError(
             f"{HISTORY_FILENAME} has a different particle count per iteration"
         )
-    shape: tuple[int, int] = (iterations.size, int(counts[0]))
+    n_iter: int = iterations.size
+    n_particles: int = int(counts[0])
+    dims: int = len(position_columns)
+    expected_particles: np.ndarray = np.tile(np.arange(n_particles), n_iter)
+    if not np.array_equal(table[:, 1], expected_particles):
+        raise ValueError(
+            f"{HISTORY_FILENAME} does not hold particles 0 ... {n_particles - 1} "
+            "once per iteration"
+        )
 
-    domain_row: np.ndarray = read_csv_columns(
-        Path(optimizer_dir) / DOMAIN_FILENAME, DOMAIN_COLUMNS
-    )[0]
-    x_lo, x_hi, y_lo, y_hi = (float(value) for value in domain_row)
+    # domain: shape=(d, 3), columns DOMAIN_COLUMNS, one row per dimension.
+    domain: np.ndarray = read_csv_columns(folder / DOMAIN_FILENAME, DOMAIN_COLUMNS)
+    domain = domain[np.argsort(domain[:, 0])]
+    if not np.array_equal(domain[:, 0], np.arange(dims)):
+        raise ValueError(
+            f"{DOMAIN_FILENAME} must have one row per dimension 0 ... {dims - 1}, "
+            f"found dimensions {domain[:, 0].astype(int).tolist()}"
+        )
 
     return OptimizerHistory(
         iterations=iterations,
-        x=table[:, 1].reshape(shape),
-        y=table[:, 2].reshape(shape),
-        f=table[:, 3].reshape(shape),
-        domain=(x_lo, x_hi, y_lo, y_hi),
+        positions=table[:, 2 : 2 + dims].reshape(n_iter, n_particles, dims),
+        f=table[:, 2 + dims].reshape(n_iter, n_particles),
+        lo=domain[:, 1].copy(),
+        hi=domain[:, 2].copy(),
     )
 
 

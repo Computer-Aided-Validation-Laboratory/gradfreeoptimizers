@@ -3,11 +3,16 @@
 from enum import Enum
 from pathlib import Path
 
-from matplotlib import animation
+from matplotlib import animation as matplotlib_animation
 from matplotlib.animation import FuncAnimation
 from matplotlib.figure import Figure
 
-from gfo.post.constants import ANIMATION_DPI, ANIMATION_FPS, FIGURE_DPI
+from gfo.post.constants import ANIMATION_DPI, FIGURE_DPI
+from gfo.post.options import (
+    DEFAULT_ANIMATION,
+    AnimationSettings,
+    validate_animation_settings,
+)
 
 
 class EAnimationFormat(Enum):
@@ -34,7 +39,12 @@ def save_figure(fig: Figure, path: Path) -> None:
     fig.savefig(destination, dpi=FIGURE_DPI, bbox_inches="tight")
 
 
-def save_animation(anim: FuncAnimation, path: Path) -> None:
+def save_animation(
+    anim: FuncAnimation,
+    path: Path,
+    *,
+    animation: AnimationSettings = DEFAULT_ANIMATION,
+) -> None:
     """Render and save an animation, creating the parent folder if needed.
 
     Inputs
@@ -43,14 +53,19 @@ def save_animation(anim: FuncAnimation, path: Path) -> None:
         Finished animation.
     path : Path
         Destination file, ending in ``.gif`` or ``.mp4``.
+    animation : AnimationSettings
+        Its ``fps`` sets the playback speed of the file. Pass the settings
+        the animation was made with.
 
     Raises
     ------
     ValueError
-        If the suffix is not one of ``EAnimationFormat``.
+        If the suffix is not one of ``EAnimationFormat`` or the settings are
+        invalid.
     RuntimeError
         If an MP4 is requested and ffmpeg is not installed.
     """
+    validate_animation_settings(animation)
     destination = Path(path)
     valid_suffixes: list[str] = [file_format.value for file_format in EAnimationFormat]
     if destination.suffix not in valid_suffixes:
@@ -60,13 +75,13 @@ def save_animation(anim: FuncAnimation, path: Path) -> None:
 
     file_format = EAnimationFormat(destination.suffix)
     if file_format is EAnimationFormat.MP4:
-        if not animation.writers.is_available("ffmpeg"):
+        if not matplotlib_animation.writers.is_available("ffmpeg"):
             raise RuntimeError("Saving an MP4 needs ffmpeg, save a .gif instead")
-        writer: animation.AbstractMovieWriter = animation.FFMpegWriter(
-            fps=ANIMATION_FPS
+        writer: matplotlib_animation.AbstractMovieWriter = (
+            matplotlib_animation.FFMpegWriter(fps=animation.fps)
         )
     else:
-        writer = animation.PillowWriter(fps=ANIMATION_FPS)
+        writer = matplotlib_animation.PillowWriter(fps=animation.fps)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     anim.save(destination, writer=writer, dpi=ANIMATION_DPI)

@@ -58,6 +58,7 @@ int main(){
         settings.run_dir = "cpp_example_run";           //Files go to cpp_example_run/optimizer/.
         settings.save_loss = true;
         settings.save_history = true;
+        settings.backend = PSOBackend::CpuParallel;     //Particles on all cores (settings.threads = 4 for four).
 
         PSOResult result {run_pso(rastrigin, d, lo, hi, settings)};
         std::cout << " | Known minimum: x = " << rastrigin.x_opt() << " in every dimension, f = " << rastrigin.f_opt() << "\n" << std::endl;
