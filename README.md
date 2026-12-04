@@ -85,7 +85,6 @@ result = gfo.pso(cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10,
 | | |
 |:-:|:-:|
 | <img width="2134" height="1384" alt="loss_curve" src="https://github.com/user-attachments/assets/508f215b-3c4d-4413-b297-5336593edb14" /> Loss curve of this Ackley 10D run: a straight line on a log axis, from 10 to 1e-12 in 500 iterations. | <img width="4164" height="4054" alt="space_time" src="https://github.com/user-attachments/assets/5c4e8f98-b5c8-4ef7-ab45-76a2a4da4e66" /> Space-time plot of the same run: all 10 coordinates of every particle funnelling onto x_k = 2. |
-| `figures/01_first_optimization/loss_curve.png` | `figures/01_first_optimization/space_time.png` |
 
 > Both made by [`examples/01_first_optimization.py`](examples/01_first_optimization.py).
 
@@ -178,32 +177,6 @@ Each problem comes in two forms with the same parameters and interface (`evaluat
 - `gfo.problems.X(...)`: numpy;
 - `gfo.cpp_problems.X(...)`: C++.
 
-They are shifted away from the origin by default, so an optimizer can't win by being biased towards the centre.
-
-| | | |
-|:-:|:-:|:-:|
-| **[ GIF placeholder ]** Rastrigin | **[ GIF placeholder ]** Ackley | **[ GIF placeholder ]** Schwefel |
-| **[ GIF placeholder ]** Rosenbrock | **[ GIF placeholder ]** Griewank | **[ GIF placeholder ]** Ellipsoid |
-
-> All made by [`examples/05_builtin_problems.py`](examples/05_builtin_problems.py) → `figures/05_builtin_problems/<Problem>/landscape_3d.gif`. Each shows the 3D loss surface filling in as the swarm explores.
-> (For a static strip, use `contour_explored.png` from the same folders.)
-
-Any numpy function works as an objective. Here are some famous 2D test landscapes:
-
-| | | |
-|:-:|:-:|:-:|
-| **[ GIF placeholder ]** Eggholder | **[ GIF placeholder ]** Hölder table | **[ GIF placeholder ]** Drop-wave |
-
-> Made by [`examples/06_famous_landscapes.py`](examples/06_famous_landscapes.py) → `figures/06_famous_landscapes/<name>/landscape_3d.gif`
-
-Written for any dimension, the same functions run in 3D, where the animation shows the swarm inside its search box and the explored points light up in colour:
-
-| | | |
-|:-:|:-:|:-:|
-| **[ GIF placeholder ]** Drop-wave in 3D: concentric shells | **[ GIF placeholder ]** Lévi N.13 in 3D | **[ GIF placeholder ]** Eggholder in 3D |
-
-> Made by [`examples/10_landscapes_in_3d.py`](examples/10_landscapes_in_3d.py) → `figures/10_landscapes_in_3d/<name>/swarm_3d.gif`
-
 ## Plotting a run
 
 ```python
@@ -238,18 +211,6 @@ post.save_optimizer_figures(Path("run3d/optimizer"), Path("run3d_figures"),
 
 Each plot is also available on its own (`post.plot_space_time(...)`, `post.animate_swarm_3d(...)`, ...), and `scripts/plot_optimizer.py` does the same from the command line.
 
-| 1D | 2D | 3D |
-|:-:|:-:|:-:|
-| **[ GIF placeholder ]** Swarm on the Gramacy and Lee curve | **[ GIF placeholder ]** Swarm on Ackley | **[ GIF placeholder ]** Swarm in the Hartmann-3 box |
-| `figures/08_one_and_three_dimensions/1d/swarm.gif` | `figures/03_watch_the_swarm/swarm.gif` | `figures/08_one_and_three_dimensions/3d/swarm_3d.gif` |
-
-| | | |
-|:-:|:-:|:-:|
-| **[ PNG placeholder ]** 2D trajectories | **[ PNG placeholder ]** 2D explored loss contours | **[ PNG placeholder ]** 12D space-time (Rastrigin): coordinates stuck on wrong integers |
-| `figures/03_watch_the_swarm/particle_paths.png` | `figures/03_watch_the_swarm/contour_explored.png` | `figures/09_higher_dimensions/rastrigin_12d/space_time.png` |
-
-> Made by examples [03](examples/03_watch_the_swarm.py), [08](examples/08_one_and_three_dimensions.py) and [09](examples/09_higher_dimensions.py).
-
 ## Using it from C++
 
 The engine is header-based and has no Python dependency:
@@ -271,8 +232,7 @@ See [src/pso/README.md](src/pso/README.md#6-using-the-engine-from-c) and [src/ma
 
 `scripts/benchmark_pymoo.py` runs gfo and pymoo's PSO on the same problems, with the same budget and coefficients, checking evaluation counts and timing them fairly. `scripts/analyze_benchmark.py` turns the results into figures and LaTeX tables. See [scripts/README.md](scripts/README.md#benchmark-benchmark_pymoopy--analyze_benchmarkpy).
 
-> **[ PNG placeholder ]** Speedup against pymoo by problem and dimension.
-> Made by `scripts/analyze_benchmark.py` → `<output>/figures/speedup_vs_dimension.png` (from the benchmark study, not an example).
+> <img width="3200" height="760" alt="speedup_vs_dimension" src="https://github.com/user-attachments/assets/dc80b923-22bd-40fa-8d41-a57f5c4ec42a" /> Speedup against pymoo by problem and dimension.
 
 ## Repository layout
 
@@ -297,7 +257,7 @@ CI runs the suite on Ubuntu with Python 3.10 and 3.12 on every push. See [tests/
 ## Status and roadmap
 
 v0.1 contains one optimizer (global-best PSO), seven example problems, post-processing and a pymoo benchmark.
-<!-- TODO: roadmap (more optimizers? topologies? GPU backend? PyPI wheels?) and Read the Docs link. -->
+Further versions plan on adding genetic algorithms, more swarm topologies and better variants for the PSO.
 
 ## License
 
