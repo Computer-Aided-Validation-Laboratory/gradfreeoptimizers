@@ -1,0 +1,46 @@
+# Build the C++ extension and the C++ example, then run the test suite.
+#
+# Runs everything except the pymoo comparison (tests/test_pso_vs_pymoo.py),
+# which takes minutes because pymoo is slow; run that one locally with
+# pip install -e ".[benchmark]" && pytest tests/test_pso_vs_pymoo.py.
+
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the run still going.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest supported (pyproject requires-python) and the development one.
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install gfo and its build and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[build,dev]"
+
+      - name: Build the extension and the C++ example
+        run: python scripts/build.py --target all
+
+      - name: Run the tests (without the pymoo comparison)
+        run: python -m pytest -ra --ignore=tests/test_pso_vs_pymoo.py

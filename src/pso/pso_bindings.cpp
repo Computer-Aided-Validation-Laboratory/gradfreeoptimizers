@@ -297,6 +297,23 @@ PYBIND11_MODULE(_pso, m){
         py::arg("objective"), py::arg("d"), py::arg("lo"), py::arg("hi"), py::arg("settings") = PSOSettings{},
         "Run PSO on a vectorized Python objective f(X) -> n values, X has shape (n, d) in physical coordinates.");
 
+    //RANDOM STREAM (for tests): the engine's own random numbers, positions start ... start + count - 1.
+    m.def("random_bits", [](unsigned long long seed, std::uint64_t start, size_t count){
+        py::array_t<std::uint64_t> out(static_cast<py::ssize_t>(count));
+        std::uint64_t* data {out.mutable_data()};
+        const std::uint64_t stream {wyrand::stream_start(seed)};
+        for(size_t k = 0; k < count; k++) data[k] = wyrand::draw_bits(stream, start + k);
+        return out;
+    }, py::arg("seed"), py::arg("start"), py::arg("count"),
+        "Raw 64-bit numbers of the run's random stream (wyrand), positions start ... start + count - 1.");
+    m.def("random_units", [](unsigned long long seed, std::uint64_t start, size_t count){
+        std::vector<double> out(count);
+        const std::uint64_t stream {wyrand::stream_start(seed)};
+        for(size_t k = 0; k < count; k++) out[k] = wyrand::draw_unit(stream, start + k);
+        return to_numpy(out);
+    }, py::arg("seed"), py::arg("start"), py::arg("count"),
+        "The same numbers as doubles on [0, 1), exactly as the engine uses them.");
+
     //EXAMPLE PROBLEMS.
     py::module_ pm = m.def_submodule("problems", "C++ example problems. Same interface as gfo.problems (the Python versions).");
 

@@ -14,19 +14,19 @@
 
 #include "pso.hpp"
 
-void gbinitializer(GBSwarmTopology& swarmState, std::mt19937_64& gen, double vmax){
+void gbinitializer(GBSwarmTopology& swarmState, unsigned long long seed, double vmax){
 
-    //Create distributions to sample from.
-    //vmax defaults to 0.02 (see pso.hpp), we don't want the particle to whizz around like crazy.
-    std::uniform_real_distribution<double> pos_dist(0.0, 1.0);
-    std::uniform_real_distribution<double> vel_dist(-vmax, vmax);
-
-    //Loop over all particles and dimensions and initialize them with some random number.
-    for(size_t idx = 0; idx < swarmState.n * swarmState.d; idx++){
-
-        swarmState.pos[idx] = pos_dist(gen);
-        swarmState.vel[idx] = vel_dist(gen);    //vmax = 0 gives 0 here but still draws, so the positions do not change with vmax.
-
+    //Block 0 of the run's random stream: per particle and dimension a position, then a velocity.
+    //The velocity is drawn even for vmax = 0, so the positions never depend on vmax.
+    const size_t d {swarmState.d};
+    const std::uint64_t start {wyrand::stream_start(seed)};
+    for(size_t n_ = 0; n_ < swarmState.n; n_++){
+        const std::uint64_t first {pso_detail::first_draw(d, 0, n_)};
+        for(size_t d_ = 0; d_ < d; d_++){
+            const size_t index {n_ * d + d_};
+            swarmState.pos[index] = wyrand::draw_unit(start, first + 2 * d_);                         //Uniform on [0, 1).
+            swarmState.vel[index] = -vmax + 2.0 * vmax * wyrand::draw_unit(start, first + 2 * d_ + 1);  //Uniform on [-vmax, vmax).
+        }
     }
 }
 

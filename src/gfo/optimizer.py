@@ -130,7 +130,8 @@ def pso(
         Initial velocities are uniform in ``[-rate, rate]`` (fraction of the
         domain width). 0 starts the swarm at rest.
     seed : int
-        Seed. Results do not depend on the thread count.
+        Seed. The whole run is one random stream (wyrand) started from it:
+        the same seed gives the same run, on any thread count.
     vectorized : bool
         Whether a Python objective takes the whole swarm (True) or one point
         (False). Must be True for a C++ problem.
