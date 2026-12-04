@@ -23,7 +23,6 @@ gfo is a C++ library with a thin Python layer on top. This folder holds both. Th
                     └─────────────────────────────────────────────┘
 ```
 
-> **[ Diagram placeholder, hand-made ]** The same three layers as a proper figure: the Python package, the pybind11 module and the C++ core, with arrows for the two call paths (a C++ problem staying in C++, and a Python objective called once per iteration).
 
 ## Folders
 
