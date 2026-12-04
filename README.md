@@ -9,14 +9,18 @@ Currently, this library is v0.1 which includes only a basic particle swarm optim
 
 <img width="1300" height="600" alt="swarm_3d" src="https://github.com/user-attachments/assets/bf7aad87-2cd6-435d-a399-b1da365e6887" />
 
-## Features
+> 3D Swarm Animation for the Eggholder Objective Function. Generated using `examples\10_landscapes_in_3d.py`
 
-- **Fast.** The swarm update runs in C++, whether the objective is written in C++ or in Python. A Python objective is called **once per iteration with the whole swarm** (`(n, d)` → `(n,)`), so numpy vectorization pays off.
-- **Reproducible.** A run depends only on its seed and settings. It doesn't depend on the thread count, the backend, the evaluation mode, the platform or the compiler. Every random number has a fixed slot in one wyrand stream ([how it works](src/pso/README.md#2-random-numbers-and-reproducibility)).
-- **Verified.** About 490 tests, including a pure-Python reference engine that recreates runs **bit for bit**, replay checks of every velocity step, and a statistical comparison with pymoo ([tests/](tests/README.md)).
-- **Visual.** `gfo.post` turns a saved run into figures and animations in any dimension: a swarm sliding along a 1D curve, 2D trajectories and loss contours, a swarm bouncing around a 3D box, and space-time and pair-projection views up to 12D.
+## Features (Currently only PSO)
 
-<!-- TODO: one headline benchmark number against pymoo (e.g. "N x faster at equal accuracy") once the study is final. -->
+- **Compiled Backend.** The swarm update runs in C++, whether the objective is written in C++ or in Python. A Python objective is called **once per iteration with the whole swarm** (`(n, d)` → `(n,)`), so numpy vectorization pays off.
+- **Properly seeded.** A run depends only on its seed and settings, making it fully reproducible. Every random number has a fixed slot in one wyrand stream ([how it works](src/pso/README.md#2-random-numbers-and-reproducibility)).
+- **Thorough Testing Workflows.** About 490 tests, including a pure-Python reference engine that recreates runs **bit for bit**, replay checks of every velocity step, and a statistical comparison with pymoo ([tests/](tests/README.md)).
+- **Good Post-Processing Power.** `gfo.post` turns a saved run into figures and animations in any dimension: a swarm sliding along a 1D curve, 2D trajectories and loss contours, a swarm bouncing around a 3D box, and space-time and pair-projection views up to 12D.
+
+<img width="3987" height="1414" alt="pair_projections" src="https://github.com/user-attachments/assets/c06abb73-3766-49fc-aca0-367314c9355f" />
+
+> Some pair projections in 3D for the Eggholder objective function. This can be generated in example 10 (landscapes in 3D).
 
 ## Install
 
@@ -40,6 +44,8 @@ python scripts/build.py            # compiles gfo._pso and checks the import
 | `all` | all of the above | |
 
 See [scripts/README.md](scripts/README.md#build-buildpy) for the build options (`--native`, `--no-openmp`, `--target example`, ...).
+
+**Note:** This `build.py` workflow is only temporary, in the future, there will be a more robust workflow using CMake. This is coming _eventually..._
 
 ## Quick start
 
@@ -78,12 +84,12 @@ result = gfo.pso(cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10,
 
 | | |
 |:-:|:-:|
-| **[ PNG placeholder ]** Loss curve of this Ackley 10D run: a straight line on a log axis, from 10 to 1e-12 in 500 iterations. | **[ PNG placeholder ]** Space-time plot of the same run: all 10 coordinates of every particle funnelling onto x_k = 2. |
+| <img width="2134" height="1384" alt="loss_curve" src="https://github.com/user-attachments/assets/508f215b-3c4d-4413-b297-5336593edb14" /> Loss curve of this Ackley 10D run: a straight line on a log axis, from 10 to 1e-12 in 500 iterations. | <img width="4164" height="4054" alt="space_time" src="https://github.com/user-attachments/assets/5c4e8f98-b5c8-4ef7-ab45-76a2a4da4e66" /> Space-time plot of the same run: all 10 coordinates of every particle funnelling onto x_k = 2. |
 | `figures/01_first_optimization/loss_curve.png` | `figures/01_first_optimization/space_time.png` |
 
 > Both made by [`examples/01_first_optimization.py`](examples/01_first_optimization.py).
 
-## Learn by example
+## Example Scripts
 
 [`examples/`](examples/README.md) holds short, numbered tutorials. Each one teaches one idea and generates the figures shown in this README and in the docs:
 
@@ -103,6 +109,11 @@ result = gfo.pso(cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10,
 ```bash
 python examples/01_first_optimization.py     # figures go to figures/01_first_optimization/
 ```
+
+_Note that most of these scripts are just kept to generate cool looking animations and plots :). Speaking of which, here is another good one_
+<img width="1300" height="600" alt="swarm_3d" src="https://github.com/user-attachments/assets/c2575055-a4ad-4305-bb7d-592fda7368e6" />
+
+
 
 ## How it runs
 
