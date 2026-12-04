@@ -3,15 +3,13 @@
 [![tests](https://github.com/Computer-Aided-Validation-Laboratory/gradfreeoptimizers/actions/workflows/tests.yml/badge.svg)](https://github.com/Computer-Aided-Validation-Laboratory/gradfreeoptimizers/actions/workflows/tests.yml)
 <!-- BADGE: Read the Docs, once the docs are live. -->
 
-**Fast, reproducible gradient-free optimizers: a C++ core with a Python interface.**
+**A collection of gradient-free optimizers for python.**
 
-You give gfo an objective function and box bounds, and it finds a minimum without gradients. v0.1 ships a global-best **particle swarm optimizer (PSO)**. The core is written in C++, and from Python it is one function call: `gfo.pso(...)`.
+Currently, this library is v0.1 which includes only a basic particle swarm optimizer. The core is written in C++, this is bound to python, from which it is one function call: `gfo.pso(...)`.
 
-> **[ GIF placeholder: hero ]** A swarm converging on Ackley, with the loss curve beside it.
-> Made by [`examples/03_watch_the_swarm.py`](examples/03_watch_the_swarm.py) → `figures/03_watch_the_swarm/swarm.gif`
-> (Alternatives: `figures/10_landscapes_in_3d/DropWave/swarm_3d.gif` or `figures/06_famous_landscapes/Eggholder/landscape_3d.gif`.)
+<img width="1300" height="600" alt="swarm_3d" src="https://github.com/user-attachments/assets/bf7aad87-2cd6-435d-a399-b1da365e6887" />
 
-## Why gfo
+## Features
 
 - **Fast.** The swarm update runs in C++, whether the objective is written in C++ or in Python. A Python objective is called **once per iteration with the whole swarm** (`(n, d)` → `(n,)`), so numpy vectorization pays off.
 - **Reproducible.** A run depends only on its seed and settings. It doesn't depend on the thread count, the backend, the evaluation mode, the platform or the compiler. Every random number has a fixed slot in one wyrand stream ([how it works](src/pso/README.md#2-random-numbers-and-reproducibility)).
