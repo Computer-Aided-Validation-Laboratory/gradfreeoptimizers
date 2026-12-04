@@ -81,14 +81,24 @@ def test_results_do_not_depend_on_threads(mode: str) -> None:
     """The thread count never changes the run.
 
     Every random number of a run has a fixed position in the run's stream,
-    so which thread moves a particle cannot matter. 0 means all cores.
+    so which thread moves a particle cannot matter. Compared: serial, and
+    the CPU parallel backend on 1, 2, 3 threads and on all cores (None).
     """
     problem = gfo.cpp_problems.Ackley()
     objective = problem if mode == "cpp" else problem.evaluate
-    results = [
-        gfo.pso(objective, problem.lo, problem.hi, d=6, threads=threads, **SMALL)
-        for threads in (1, 2, 3, 0)
-    ]
+    results = [gfo.pso(objective, problem.lo, problem.hi, d=6, **SMALL)]
+    for threads in (1, 2, 3, None):
+        results.append(
+            gfo.pso(
+                objective,
+                problem.lo,
+                problem.hi,
+                d=6,
+                backend=gfo.EBackend.CPU_PARALLEL,
+                threads=threads,
+                **SMALL,
+            )
+        )
 
     for result in results[1:]:
         assert_same_run(results[0], result)
@@ -135,13 +145,13 @@ def test_a_longer_run_extends_a_shorter_one() -> None:
 @pytest.mark.parametrize(
     "neutral",
     [
-        {"threads": 1},
+        {"backend": gfo.EBackend.CPU_PARALLEL, "threads": 3},
         {"verbose": True, "verbose_interval": 7},
         {"diagnostics": True, "diagnostics_interval": 5},
         {"save_loss": True, "save_history": True},
         {"optimizer_dir": "elsewhere", "save_loss": True},
     ],
-    ids=["threads", "verbose", "diagnostics", "files", "folder"],
+    ids=["parallel", "verbose", "diagnostics", "files", "folder"],
 )
 def test_output_settings_do_not_change_the_run(
     neutral: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str]

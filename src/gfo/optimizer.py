@@ -5,17 +5,20 @@ Python interface to the C++ particle swarm optimizer.
 ``gfo.pso`` picks the evaluation mode from the objective it is given:
 
 - A C++ example problem (``gfo.cpp_problems.Rastrigin()`` etc.): the whole
-  run, objective included, stays in C++ and every particle is evaluated in
-  parallel (OpenMP), with the GIL released.
+  run, objective included, stays in C++ with the GIL released.
 - A Python callable: it is called once per iteration with the whole swarm,
   points of shape (n, d), and returns the n values. The swarm update in
-  between runs in C++ (in parallel). With ``vectorized=False`` it takes a
+  between runs in C++. With ``vectorized=False`` it takes a
   single point of shape (d,) and is called once per particle.
 
-For the same seed and settings both modes visit exactly the same points.
+``backend`` picks how the particle loop runs: serial (default) or on several
+threads (``EBackend.CPU_PARALLEL``, OpenMP; for a C++ problem the objective
+is evaluated in parallel too). For the same seed and settings every mode and
+backend visits exactly the same points.
 """
 
 from collections.abc import Callable, Sequence
+from enum import Enum
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +37,28 @@ DEFAULT_MAX_VELOCITY_RATE = 0.15
 DEFAULT_INITIAL_VELOCITY_RATE = 0.02
 DEFAULT_SEED = 42
 DEFAULT_OPTIMIZER_DIR = "optimizer"
+
+
+
+class EBackend(Enum):
+    """How the particle loop runs.
+
+    SERIAL runs on one thread and is the default: the particle update is
+    cheap, so starting threads costs more than it saves unless evaluating the
+    swarm is expensive. CPU_PARALLEL runs the particle loop on several
+    threads (OpenMP), all cores unless ``threads`` says otherwise; it pays off
+    for expensive C++ objectives. Results never depend on the backend.
+    """
+
+    SERIAL = "serial"
+    CPU_PARALLEL = "cpu_parallel"
+
+
+# The matching C++ setting of every backend.
+CPP_BACKENDS: dict[EBackend, _pso.PSOBackend] = {
+    EBackend.SERIAL: _pso.PSOBackend.SERIAL,
+    EBackend.CPU_PARALLEL: _pso.PSOBackend.CPU_PARALLEL,
+}
 
 # Loading the C++ problems. This is done using the union operator.
 CppProblem = (
@@ -84,7 +109,8 @@ def pso(
     initial_velocity_rate: float = DEFAULT_INITIAL_VELOCITY_RATE,
     seed: int = DEFAULT_SEED,
     vectorized: bool = True,
-    threads: int = 0,
+    backend: EBackend = EBackend.SERIAL,
+    threads: int | None = None,
     verbose: bool = False,
     verbose_interval: int = 1,
     diagnostics: bool = False,
@@ -135,8 +161,12 @@ def pso(
     vectorized : bool
         Whether a Python objective takes the whole swarm (True) or one point
         (False). Must be True for a C++ problem.
-    threads : int
-        OpenMP threads for the particle loop, 0 = all cores.
+    backend : EBackend
+        ``EBackend.SERIAL`` (default, one thread) or
+        ``EBackend.CPU_PARALLEL`` (particle loop on several threads).
+    threads : int, optional
+        Number of threads for ``EBackend.CPU_PARALLEL``, all cores if not
+        given. Only valid with that backend.
     verbose : bool
         Print a start and end summary and a line every ``verbose_interval``
         iterations.
@@ -218,7 +248,16 @@ def pso(
     settings.particles = validate_integer(n_particles, "n_particles", minimum=1)
     settings.iterations = validate_integer(iterations, "iterations", minimum=0)
     settings.seed = validate_integer(seed, "seed", minimum=0)
-    settings.threads = validate_integer(threads, "threads", minimum=0)
+    if not isinstance(backend, EBackend):
+        raise TypeError(f"backend must be a gfo.EBackend, got {backend!r}")
+    if threads is not None and backend is not EBackend.CPU_PARALLEL:
+        raise ValueError(
+            "threads only applies to backend=EBackend.CPU_PARALLEL, "
+            f"got threads={threads!r} with {backend}"
+        )
+    settings.backend = CPP_BACKENDS[backend]
+    if threads is not None:
+        settings.threads = validate_integer(threads, "threads", minimum=1)
     settings.verbose_interval = validate_integer(
         verbose_interval, "verbose_interval", minimum=1
     )

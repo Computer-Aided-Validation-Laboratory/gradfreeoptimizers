@@ -27,6 +27,8 @@ def test_python_defaults_match_the_cpp_defaults() -> None:
     assert settings.seed == optimizer.DEFAULT_SEED
     assert settings.optimizer_dir == optimizer.DEFAULT_OPTIMIZER_DIR
     assert not settings.default_bounds
+    assert settings.backend == gfo.PSOBackend.SERIAL
+    assert settings.threads is None
 
 
 def test_result_fields() -> None:
@@ -59,7 +61,15 @@ def test_diagnostics_describe_the_run(mode: str) -> None:
     """Diagnostics match the run, and the timed parts never exceed the total."""
     problem = gfo.cpp_problems.Sphere()
     objective = problem if mode == "cpp" else problem.evaluate
-    result = gfo.pso(objective, problem.lo, problem.hi, d=3, threads=2, **SMALL)
+    result = gfo.pso(
+        objective,
+        problem.lo,
+        problem.hi,
+        d=3,
+        backend=gfo.EBackend.CPU_PARALLEL,
+        threads=2,
+        **SMALL,
+    )
     stats = result.diagnostics
 
     assert stats.evaluations == result.evaluations
@@ -178,7 +188,11 @@ def test_objective_may_return_any_n_numbers(returned: object) -> None:
         (0.0, 1.0, {"d": 2, "n_particles": 0}),
         (0.0, 1.0, {"d": 2, "iterations": -1}),
         (0.0, 1.0, {"d": 2, "seed": -1}),
-        (0.0, 1.0, {"d": 2, "threads": -1}),
+        (0.0, 1.0, {"d": 2, "threads": 4}),
+        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.SERIAL, "threads": 1}),
+        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.CPU_PARALLEL, "threads": 0}),
+        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.CPU_PARALLEL, "threads": -1}),
+        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.CPU_PARALLEL, "threads": 1.5}),
         (0.0, 1.0, {"d": 2, "verbose_interval": 0}),
         (0.0, 1.0, {"d": 2, "diagnostics_interval": -1}),
         (0.0, 1.0, {"d": 2, "max_velocity_rate": 0.0}),
@@ -200,6 +214,38 @@ def test_invalid_settings_raise(lo: object, hi: object, kwargs: dict) -> None:
     problem = gfo.problems.Sphere()
     with pytest.raises(ValueError):
         gfo.pso(problem.evaluate, lo, hi, **{**SMALL, **kwargs})
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_threads"),
+    [
+        ({}, 1),
+        ({"backend": gfo.EBackend.SERIAL}, 1),
+        ({"backend": gfo.EBackend.CPU_PARALLEL}, gfo.MAX_THREADS),
+        ({"backend": gfo.EBackend.CPU_PARALLEL, "threads": 3}, 3),
+    ],
+    ids=["default", "serial", "parallel_all_cores", "parallel_three"],
+)
+def test_backend_sets_the_thread_count(kwargs: dict, expected_threads: int) -> None:
+    """Serial is the default and uses one thread; CPU parallel uses every core
+    unless threads says otherwise."""
+    result = gfo.pso(gfo.cpp_problems.Sphere(), -1.0, 1.0, d=2, **SMALL, **kwargs)
+
+    assert result.diagnostics.threads == expected_threads
+
+
+def test_backend_must_be_an_ebackend() -> None:
+    with pytest.raises(TypeError, match="EBackend"):
+        gfo.pso(gfo.cpp_problems.Sphere(), 0.0, 1.0, d=2, backend="cpu_parallel")
+
+
+def test_low_level_threads_with_the_serial_backend_raise() -> None:
+    settings = gfo.PSOSettings()
+    settings.threads = 2
+    with pytest.raises(ValueError, match="CpuParallel"):
+        gfo._pso.optimize_problem(
+            gfo.cpp_problems.Sphere(), 2, [0.0, 0.0], [1.0, 1.0], settings
+        )
 
 
 def test_seed_beyond_64_bits_raises() -> None:

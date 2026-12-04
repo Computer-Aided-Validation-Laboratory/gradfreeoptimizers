@@ -38,15 +38,16 @@ velocities (gfo: uniform in +/- initial_velocity_rate, pymoo: uniform in
 [0, V_max)), the first evaluation (gfo moves the swarm once before it,
 pymoo evaluates the initial positions), and boundary handling (gfo: clamp and
 reflect the velocity, pymoo: resample, then random repair). pymoo is single
-threaded, gfo uses ``--threads`` threads (0 = all cores, the default; use
-``--threads 1`` for a single core comparison).
+threaded, and so is gfo by default (``--gfo-backend serial``). Use
+``--gfo-backend cpu_parallel`` to run gfo's particle loop on all cores, or on
+``--threads N`` of them.
 
 Usage
 -----
     python scripts/benchmark_pymoo.py --quick
     python scripts/benchmark_pymoo.py
     python scripts/benchmark_pymoo.py --mode elementwise --dims 2 10 --runs 10
-    python scripts/benchmark_pymoo.py --only Rastrigin Ackley --threads 1
+    python scripts/benchmark_pymoo.py --only Rastrigin Ackley --gfo-backend cpu_parallel
 
 Results (per run CSV, summary CSV, configuration and figures) are saved to
 ``benchmark_results/<timestamp>_<mode>/`` unless ``--no-save`` is given.
@@ -156,7 +157,8 @@ class BenchmarkConfig:
     problems: tuple[str, ...] = tuple(gfo.problems.EXAMPLE_PROBLEMS)
     backends: tuple[EBackend, ...] = tuple(EBackend)
     mode: EObjectiveMode = EObjectiveMode.VECTORIZED
-    threads: int = 0
+    gfo_backend: gfo.EBackend = gfo.EBackend.SERIAL
+    threads: int | None = None
     inertia: float = INERTIA
     acceleration1: float = ACCELERATION1
     acceleration2: float = ACCELERATION2
@@ -402,6 +404,7 @@ def run_backend(
             max_velocity_rate=config.max_velocity_rate,
             seed=seed,
             vectorized=uses_vectorized,
+            backend=config.gfo_backend,
             threads=config.threads,
         )
         best = float(gfo_result.best_val)
@@ -701,10 +704,17 @@ def main(argv: list[str] | None = None) -> int:
         help="How the Python objective is called (default: vectorized).",
     )
     parser.add_argument(
+        "--gfo-backend",
+        choices=[backend.value for backend in gfo.EBackend],
+        default=gfo.EBackend.SERIAL.value,
+        help="gfo particle loop: serial (default, one thread like pymoo) or "
+        "cpu_parallel.",
+    )
+    parser.add_argument(
         "--threads",
         type=int,
-        default=0,
-        help="gfo OpenMP threads, 0 = all cores (default). pymoo uses one.",
+        default=None,
+        help="Threads for --gfo-backend cpu_parallel (default: all cores).",
     )
     parser.add_argument(
         "--tol", type=float, default=TOL, help=f"Success tolerance (default {TOL})."
@@ -748,6 +758,7 @@ def main(argv: list[str] | None = None) -> int:
             backends.append(EBackend(name))
     config = BenchmarkConfig(
         mode=EObjectiveMode(args.mode),
+        gfo_backend=gfo.EBackend(args.gfo_backend),
         threads=args.threads,
         tol=args.tol,
         seed_base=args.seed_base,
@@ -771,11 +782,16 @@ def main(argv: list[str] | None = None) -> int:
     is_invalid: bool = (
         config.iterations < 1
         or config.runs < 1
-        or config.threads < 0
+        or (config.threads is not None and config.threads < 1)
         or min(config.dims) < 1
     )
     if is_invalid:
-        parser.error("iterations, runs and dims must be >= 1 and threads >= 0")
+        parser.error("iterations, runs, dims and threads must be >= 1")
+    if config.threads is not None and config.gfo_backend is gfo.EBackend.SERIAL:
+        parser.error("--threads needs --gfo-backend cpu_parallel")
+    threads_used: int = 1
+    if config.gfo_backend is gfo.EBackend.CPU_PARALLEL:
+        threads_used = config.threads or gfo.MAX_THREADS
 
     environment: dict[str, object] = {
         "date": datetime.now().isoformat(timespec="seconds"),
@@ -787,7 +803,8 @@ def main(argv: list[str] | None = None) -> int:
         "gfo": gfo.__version__,
         "gfo_openmp": gfo.OPENMP,
         "gfo_max_threads": gfo.MAX_THREADS,
-        "gfo_threads_used": config.threads or gfo.MAX_THREADS,
+        "gfo_backend": config.gfo_backend.value,
+        "gfo_threads_used": threads_used,
     }
 
     backend_list: str = " vs ".join(backend.value for backend in config.backends)

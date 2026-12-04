@@ -196,7 +196,9 @@ std::string settings_repr(const PSOSettings& s){
     out << "PSOSettings(iterations=" << s.iterations << ", particles=" << s.particles << ", inertia=" << s.inertia
         << ", acceleration1=" << s.acceleration1 << ", acceleration2=" << s.acceleration2
         << ", max_velocity_rate=" << s.max_velocity_rate << ", initial_velocity_rate=" << s.initial_velocity_rate
-        << ", seed=" << s.seed << ", default_bounds=" << (s.default_bounds ? "True" : "False") << ", threads=" << s.threads
+        << ", seed=" << s.seed << ", default_bounds=" << (s.default_bounds ? "True" : "False")
+        << ", backend=" << (s.backend == PSOBackend::Serial ? "SERIAL" : "CPU_PARALLEL")
+        << ", threads=" << (s.threads ? std::to_string(*s.threads) : std::string("None"))
         << ", verbose=" << (s.verbose ? "True" : "False") << ", diagnostics=" << (s.diagnostics ? "True" : "False")
         << ", run_dir='" << s.run_dir << "', optimizer_dir='" << s.optimizer_dir << "', save_loss="
         << (s.save_loss ? "True" : "False") << ", save_history=" << (s.save_history ? "True" : "False") << ")";
@@ -218,6 +220,11 @@ PYBIND11_MODULE(_pso, m){
     m.attr("max_threads") = 1;
 #endif
 
+    //BACKEND.
+    py::enum_<PSOBackend>(m, "PSOBackend", "How the particle loop runs: SERIAL (one thread) or CPU_PARALLEL (OpenMP).")
+        .value("SERIAL", PSOBackend::Serial)
+        .value("CPU_PARALLEL", PSOBackend::CpuParallel);
+
     //SETTINGS.
     py::class_<PSOSettings>(m, "PSOSettings", "Settings for one PSO run. Every field has a default (the original v0.1 values).")
         .def(py::init<>())
@@ -230,6 +237,7 @@ PYBIND11_MODULE(_pso, m){
         .def_readwrite("initial_velocity_rate", &PSOSettings::initial_velocity_rate)
         .def_readwrite("seed", &PSOSettings::seed)
         .def_readwrite("default_bounds", &PSOSettings::default_bounds)
+        .def_readwrite("backend", &PSOSettings::backend)
         .def_readwrite("threads", &PSOSettings::threads)
         .def_readwrite("verbose", &PSOSettings::verbose)
         .def_readwrite("verbose_interval", &PSOSettings::verbose_interval)

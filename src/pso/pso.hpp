@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <sstream>
 
 #ifdef _OPENMP
@@ -90,6 +91,22 @@ struct GBSwarmTopology {
 
 
 /**
+ * @brief How the particle loop runs.
+ *
+ * Serial      : one thread, no OpenMP team is started. The default: since the particle update is cheap, this is
+ *               the fastest choice unless evaluating the swarm is expensive.
+ * CpuParallel : the particle loop runs on several threads (OpenMP), see PSOSettings::threads. Pays off when
+ *               evaluating one iteration's swarm in C++ costs well over the OpenMP start-up (tens of microseconds).
+ *
+ * Results never depend on the backend or the thread count.
+ */
+enum class PSOBackend {
+    Serial,
+    CpuParallel,
+};
+
+
+/**
  * @brief Settings for one PSO run.
  *
  * Every field has a default, so only the ones you care about need setting, e.g.
@@ -109,7 +126,8 @@ struct PSOSettings {
     double initial_velocity_rate {0.02};    //Initial velocities are uniform in [-rate, rate] (unit hypercube). 0 starts the swarm at rest.
     unsigned long long seed {42};           //Seed: the whole run is one wyrand stream started from it (see pso_detail::first_draw).
     bool default_bounds {false};            //Ignore lo/hi and optimize purely in the unit hypercube.
-    int threads {0};                        //OpenMP threads for the particle loop. 0 = OpenMP default (all cores).
+    PSOBackend backend {PSOBackend::Serial};//Serial (one thread) or CpuParallel (OpenMP particle loop).
+    std::optional<int> threads {};          //CpuParallel only: number of threads. Empty = all cores. Must stay empty for Serial.
 
     //Console output.
     bool verbose {false};                   //Start/end summary and a line every verbose_interval iterations.
@@ -216,12 +234,14 @@ inline double seconds_between(Clock::time_point start, Clock::time_point end){
     return std::chrono::duration<double>(end - start).count();
 }
 
-//Helper function to resolve threads. This sets 0 requested threads as the OpenMP default, and returns 1 if OpenMP is not available.
-inline int resolve_threads(int requested){
+//Number of threads the particle loop runs on: 1 for Serial, the requested count or all cores for CpuParallel.
+//Without OpenMP every run is serial.
+inline int resolve_threads(const PSOSettings& settings){
 #ifdef _OPENMP
-    return requested > 0 ? requested : omp_get_max_threads();
+    if(settings.backend == PSOBackend::Serial) return 1;
+    return settings.threads.value_or(omp_get_max_threads());
 #else
-    (void)requested;
+    (void)settings;
     return 1;
 #endif
 }
@@ -362,7 +382,9 @@ inline void validate_and_build_bounds(size_t d, const std::vector<double>& lo, c
     if(settings.iterations < 0) throw std::invalid_argument("Iterations must not be negative!");
     if(!(settings.max_velocity_rate > 0.0)) throw std::invalid_argument("max_velocity_rate must be greater than 0!");
     if(!(settings.initial_velocity_rate >= 0.0)) throw std::invalid_argument("initial_velocity_rate must not be negative!");
-    if(settings.threads < 0) throw std::invalid_argument("threads must not be negative (0 = OpenMP default)!");
+    if(settings.backend == PSOBackend::Serial && settings.threads)
+        throw std::invalid_argument("threads only applies to the CpuParallel backend!");
+    if(settings.threads && *settings.threads < 1) throw std::invalid_argument("threads must be at least 1 (leave it empty for all cores)!");
     if(settings.verbose_interval < 1) throw std::invalid_argument("verbose_interval must be at least 1!");
     if(settings.diagnostics_interval < 0) throw std::invalid_argument("diagnostics_interval must not be negative!");
     if(settings.optimizer_dir.empty() && (settings.save_loss || settings.save_history))
@@ -417,7 +439,7 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
 
     const size_t n {settings.particles};
     const int it {settings.iterations};
-    const int threads {resolve_threads(settings.threads)};
+    const int threads {resolve_threads(settings)};
     const bool diag {settings.diagnostics};
     const bool talk {settings.verbose || settings.diagnostics};
     const int diag_interval {settings.diagnostics_interval > 0 ? settings.diagnostics_interval : std::max(1, it / 10)};
@@ -468,7 +490,8 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
         const auto& line {separator()};
         std::cout << line << "\n" << "PARTICLE SWARM OPTIMIZATION" << "\n" << line << "\n";
         std::cout << " | Particles = " << n << " | Dimensions = " << d << " | Iterations = " << it
-                  << " | Threads = " << threads << " | Objective = " << (Batch ? "batch (one call per iteration)" : "C++ (parallel)") << " |\n";
+                  << " | Backend = " << (settings.backend == PSOBackend::Serial ? "serial" : "CPU parallel") << " | Threads = " << threads
+                  << " | Objective = " << (Batch ? "batch (one call per iteration)" : "C++") << " |\n";
         std::cout << " | Inertia = " << settings.inertia << " | Acceleration 1 = " << settings.acceleration1
                   << " | Acceleration 2 = " << settings.acceleration2 << " | Max velocity rate = " << settings.max_velocity_rate
                   << " | Initial velocity rate = " << settings.initial_velocity_rate << " | Seed = " << settings.seed << " |\n";
@@ -497,7 +520,7 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
             //Particles are independent within an iteration, so they are evaluated in parallel.
             //Static scheduling is being used here for some more robustness.
             double update_acc {0.0}, objective_acc {0.0};
-            #pragma omp parallel for schedule(static, 1) num_threads(threads) reduction(+:update_acc, objective_acc)
+            #pragma omp parallel for schedule(static, 1) num_threads(threads) if(threads > 1) reduction(+:update_acc, objective_acc)
             for(size_t n_ = 0; n_ < n; n_++){
                 double* x {&xphys[n_ * d]};
                 if(diag){
@@ -524,7 +547,7 @@ PSOResult run_engine(Objective& objective, size_t d, const std::vector<double>& 
         }
         else{
             //Move every particle in parallel, then hand the whole swarm to the batch objective in one call.
-            #pragma omp parallel for schedule(static, 1) num_threads(threads)
+            #pragma omp parallel for schedule(static, 1) num_threads(threads) if(threads > 1)
             for(size_t n_ = 0; n_ < n; n_++){
                 update_particle(swarmState, n_, i, settings, lo_, hi_, &xphys[n_ * d]);
             }
@@ -781,5 +804,6 @@ PSOResult spsoptimzer(
     settings.run_dir = optimizer_name;
     settings.save_history = !optimizer_name.empty();
     settings.save_loss = loss_history;
+    settings.backend = PSOBackend::CpuParallel;  //The original optimizer always ran on all cores.
     return run_pso(f, d, lo, hi, settings);
 }
