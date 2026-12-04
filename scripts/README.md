@@ -55,7 +55,7 @@ python scripts/plot_optimizer.py -r run1 --max-frames 60 --fps 20     # shorter,
 python scripts/plot_optimizer.py -r cpp_example_run --format mp4
 ```
 
-It reads `<run>/optimizer/`, as written by `gfo.pso(..., run_dir="run1", save_loss=True, save_history=True)` or by the C++ engine, and saves to `<run>_post/optimizer/` (change it with `-o`). Which files you get depends on the run's dimension:
+It reads `<run>/optimizer/`, as written by `gfo.pso(..., run_dir="run1", save_loss=True, save_history=True)` or by the C++ engine, and saves to `<run>_post/optimizer/` (change it with `-o`). Which figures a run gets depends on its dimension.
 
 | d | Files |
 |---|---|
@@ -76,11 +76,6 @@ Animations are GIF by default, or `.mp4` with `--format mp4` (which needs ffmpeg
 | `--optimizer-dir NAME` | If the run used another `optimizer_dir`. |
 
 The script is a thin wrapper around `gfo.post.save_optimizer_figures`.
-
-| | | |
-|:-:|:-:|:-:|
-| **[ GIF placeholder ]** 1D `swarm.gif` | **[ GIF placeholder ]** 2D `swarm.gif` | **[ GIF placeholder ]** 3D `swarm_3d.gif` |
-| `figures/08_one_and_three_dimensions/1d/` | `figures/03_watch_the_swarm/` | `figures/08_one_and_three_dimensions/3d/` |
 
 > Made by examples [03](../examples/03_watch_the_swarm.py) and [08](../examples/08_one_and_three_dimensions.py), which show the same steps in Python.
 
@@ -110,7 +105,7 @@ python scripts/analyze_benchmark.py benchmark_results/<folder> [more folders] --
 
 **What is kept equal:**
 - **Budget:** `n = max(20, 10 d)` particles × `iterations`. Evaluation counts, and the points actually evaluated, are checked after every run, and a mismatch is flagged.
-- **Coefficients:** inertia, both accelerations and the velocity clamp. pymoo runs with `adaptive=False` and `pertube_best=False`, and with uniform random initial positions (`--pymoo-lhs` restores its default LHS).
+- **Coefficients:** inertia, both accelerations and the velocity clamp. pymoo runs with `adaptive=False` and `pertube_best=False`, and with uniform random initial positions (`--pymoo-lhs` restores its [..](...))
 - **The objective:** `pymoo` and `gfo-py` call the same Python object through the same counting wrapper. `gfo-cpp`'s problem is checked against it beforehand.
 - **Timing:** runs are interleaved with a rotating backend order, every backend gets a warm-up, and garbage is collected before each timed run.
 
@@ -129,8 +124,5 @@ python scripts/analyze_benchmark.py benchmark_results/<folder> [more folders] --
   - `stats.json`.
 
   It reports results only, not interpretation.
-
-> **[ PNG placeholder ]** Speedup against pymoo: `<output>/figures/speedup_vs_dimension.png` from `analyze_benchmark.py`.
-> **[ PNG placeholder ]** Parallel against serial: `<output>/figures/parallel_vs_serial.png`.
 
 Other benchmark options: `--iterations`, `--runs`, `--tol` (success threshold, default 1e-4), `--seed-base`, `--no-objective-timing`, `--no-save`, `--no-plots`, `--show`, `-q`.
