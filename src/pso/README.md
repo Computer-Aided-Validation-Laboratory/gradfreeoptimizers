@@ -14,8 +14,8 @@ This folder holds the C++ engine behind `gfo.pso`. This page covers:
 
 The Python wrapper (argument checks, choosing the mode) is in [`src/gfo/optimizer.py`](../gfo/optimizer.py).
 
-> **[ GIF placeholder ]** The default swarm on Rastrigin (2D): it explores, then settles on the global minimum at (2, 2).
-> Made by [`examples/04_tuning_the_swarm.py`](../../examples/04_tuning_the_swarm.py) → `figures/04_tuning_the_swarm/default/swarm.gif`
+> <img width="1200" height="550" alt="swarm" src="https://github.com/user-attachments/assets/73453602-6a41-4d9a-92c4-1d174e5a28b2" /> The default swarm on Rastrigin (2D): it explores, then settles on the global minimum at (2, 2).
+> Made by [`examples/04_tuning_the_swarm.py`](../../examples/04_tuning_the_swarm.py)
 
 ---
 
@@ -41,8 +41,11 @@ This has three effects:
 For every particle $i = 1, \dots, n$ and dimension $k$:
 
 $$
-u_{ik}^{(0)} \sim \mathcal{U}[0, 1), \qquad v_{ik}^{(0)} \sim \mathcal{U}[-v_0, v_0), \qquad v_0 = \texttt{initial\_velocity\_rate}.
+u_{ik}^{(0)} \sim \mathcal{U}[0, 1), \qquad
+v_{ik}^{(0)} \sim \mathcal{U}[-v_0, v_0),
 $$
+
+where $v_0 = \texttt{initial_velocity_rate}$.
 
 Personal bests start at $+\infty$. The global best starts at $+\infty$.
 
@@ -94,19 +97,15 @@ and the equivalent inertia form is $w = \chi$ and $c_{1,2} = \chi \cdot 2.05 \ap
 
 | Cognitive only ($c_2 = 0$) | Social only ($c_1 = 0$) |
 |:-:|:-:|
-| **[ PNG placeholder ]** Every particle is a lone hill climber, and most get stuck in the nearest local minimum (best f = 2). | **[ PNG placeholder ]** No memory: the swarm herds onto the best point found so far. |
-| `figures/04_tuning_the_swarm/cognitive_only/particle_paths.png` | `figures/04_tuning_the_swarm/social_only/particle_paths.png` |
+| <img width="1200" height="550" alt="swarm" src="https://github.com/user-attachments/assets/de3304b6-497b-41e7-adcc-abdcc879b899" /> Every particle is a lone hill climber, and most get stuck in the nearest local minimum (best f = 2). | <img width="1200" height="550" alt="swarm" src="https://github.com/user-attachments/assets/61306d0b-477b-40a7-9818-e1e264750d65" /> No memory: the swarm herds onto the best point found so far. |
 
 **Exploration against exploitation.** The same comparison for the inertia $w$:
 
 | Low inertia ($w = 0.3$) | High inertia ($w = 0.95$) |
 |:-:|:-:|
-| **[ GIF placeholder ]** Collapses within a few iterations. | **[ GIF placeholder ]** Still flying around when the budget runs out. |
-| `figures/04_tuning_the_swarm/low_inertia/swarm.gif` | `figures/04_tuning_the_swarm/high_inertia/swarm.gif` |
+| <img width="1200" height="550" alt="swarm" src="https://github.com/user-attachments/assets/b3687634-2e55-4d4d-a093-2d26789fd1d8" /> Collapses within a few iterations. | <img width="1200" height="550" alt="swarm" src="https://github.com/user-attachments/assets/73ab4e97-e633-4728-8ef8-eed679293c7a" /> Still flying around when the budget runs out. |
 
 > All made by [`examples/04_tuning_the_swarm.py`](../../examples/04_tuning_the_swarm.py), which has three more variants (slow swarm, at rest, defaults).
-
-> **[ Diagram placeholder, hand-made ]** One iteration on a 2D sketch: the arrows $w\,v$, $c_1 r_1 (p - u)$ and $c_2 r_2 (g - u)$ adding up to the new velocity, then the clamp and a wall bounce. gfo can't produce this one; draw it, e.g. in draw.io or TikZ.
 
 ---
 
@@ -148,8 +147,6 @@ Within a cell, dimension $k$ uses positions $2k$ and $2k + 1$:
 - in an iteration block: $r_1$, then $r_2$.
 
 The velocity is drawn even when `initial_velocity_rate = 0`, so the positions never depend on it.
-
-> **[ Diagram placeholder, hand-made ]** A grid with blocks (iterations) on one axis and particles on the other. Each cell is numbered along the anti-diagonals in Cantor order, and each cell expands into its $2d$ numbers $(r_1, r_2)$ per dimension.
 
 The Cantor pairing is one-to-one and doesn't need $n$ or $T$. So:
 
