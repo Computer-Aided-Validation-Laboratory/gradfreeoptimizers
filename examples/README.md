@@ -26,14 +26,6 @@ Each example writes to `figures/<example name>/` at the repository root. That fo
 
 In 05, 06 and 10, set `ANIMATE = False` at the top for a fast run without the 3D animations.
 
-## Gallery
-
-| | | |
-|:-:|:-:|:-:|
-| **[ PNG placeholder ]** 01: Ackley 10D loss curve<br>`figures/01_first_optimization/loss_curve.png` | **[ PNG placeholder ]** 02: one Himmelblau minimum<br>`figures/02_your_own_objective/paths_minimum_2_seed_8.png` | **[ GIF placeholder ]** 03: swarm on Ackley<br>`figures/03_watch_the_swarm/swarm.gif` |
-| **[ GIF placeholder ]** 04: social only<br>`figures/04_tuning_the_swarm/social_only/swarm.gif` | **[ GIF placeholder ]** 05: Rastrigin landscape<br>`figures/05_builtin_problems/Rastrigin/landscape_3d.gif` | **[ GIF placeholder ]** 06: Eggholder landscape<br>`figures/06_famous_landscapes/Eggholder/landscape_3d.gif` |
-| **[ GIF placeholder ]** 08: 1D swarm on Gramacy and Lee<br>`figures/08_one_and_three_dimensions/1d/swarm.gif` | **[ GIF placeholder ]** 10: Drop-wave in 3D<br>`figures/10_landscapes_in_3d/DropWave/swarm_3d.gif` | **[ PNG placeholder ]** 09: Rastrigin 12D space-time<br>`figures/09_higher_dimensions/rastrigin_12d/space_time.png` |
-
 ## How the examples are written
 
 - **Cells.** Lines starting with `# %%` split each script into sections with explanations. VS Code and PyCharm run these as notebook-style cells, so you can step through an example interactively.
