@@ -257,7 +257,11 @@ CI runs the suite on Ubuntu with Python 3.10 and 3.12 on every push. See [tests/
 ## Status and roadmap
 
 v0.1 contains one optimizer (global-best PSO), seven example problems, post-processing and a pymoo benchmark.
-Further versions plan on adding genetic algorithms, more swarm topologies and better variants for the PSO.
+
+Goals for v0.2 (Currently under development) are:
+1. A properly integrated Genetic Algorithm.
+2. GPU Acceleration for PSO and GA.
+
 
 ## License
 
