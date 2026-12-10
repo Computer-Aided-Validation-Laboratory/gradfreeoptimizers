@@ -1,0 +1,589 @@
+/**
+ * @file pso.hpp
+ * @author Lavya D. Ghanwat (Pizzaman2629)
+ * @brief Particle swarm optimizer (header).
+ *
+ * Declares the global-topology swarm, the settings and result structures and the standard PSO routines.
+ * Optimization runs in the unit hypercube [0,1]^d; the objective is rescaled to physical bounds by the optimizer.
+ *
+ * Two ways to evaluate the objective:
+ *  1. run_pso        : a C++ objective double f(const double* x, size_t d), evaluated for every particle in parallel (OpenMP).
+ *  2. run_pso_batch  : a batch objective that gets the whole swarm at once, called once per iteration from one thread.
+ *                      This is what the Python binding uses: the swarm update runs in C++ (in parallel), Python evaluates the batch.
+ *
+ * Both share the same swarm update, so for the same seed they visit exactly the same points.
+ *
+ * Random numbers: one wyrand stream per run, every number at a fixed position (wyrand.hpp, pso_detail::first_draw),
+ * so a run is reproducible from its seed alone, on any thread count and with any compiler.
+ *
+ * Timings, console output and output files live in pso_diagnostics.hpp.
+ *
+ * @version 0.1
+ * @date 2026-11-16
+ *
+ * @copyright Copyright (c) 2026
+ *
+ */
+
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+#include "wyrand.hpp"
+#include "pso_diagnostics.hpp"
+
+/**
+ * @brief Structure for a Particle Swarm with Global Swarm Topology
+ *
+ * nparticles and ndims are the number of particles and the problem dimensionality.
+ *
+ * Contains double vectors:
+ * pos --> Position vectors for all particles. Flattened index = particle_idx * ndims + d
+ * vel --> Velocity vectors for all particles. Flattened index = particle_idx * ndims + d
+ * pbest_pos --> Best position vectors for all particles. Flattened index = particle_idx * ndims + d
+ * pbest_val --> Best function value for each particle. Indexed as particle_idx
+ * gbest_pos --> Global best position vector. Indexed as d
+ * gbest_val --> Global best value.
+ *
+ * Contains pointers:
+ * x --> Acts as an easy way to go to the first coordinate of a particle without much indexing.
+ * v --> Similar to x but for velocity.
+ *
+ * The constructor also initializes the swarm (see pso.cpp): positions uniform on [0, 1), velocities uniform on
+ * [-initial_velocity_rate, initial_velocity_rate) and clamped to [-max_velocity_rate, max_velocity_rate], drawn from
+ * block 0 of the run's random stream (see pso_detail::first_draw). Personal and global bests start at +infinity.
+ *
+ * Used extensively in the PSO optimizer to describe the particle swarm state.
+ */
+struct GBSwarmTopology {
+    size_t nparticles;
+    size_t ndims;
+
+    std::vector<double> pos;
+    std::vector<double> vel;
+    std::vector<double> pbest_pos;
+    std::vector<double> pbest_val;
+    std::vector<double> gbest_pos;
+    double gbest_val = std::numeric_limits<double>::infinity();
+
+    GBSwarmTopology(size_t nparticles_, size_t ndims_, unsigned long long seed, double initial_velocity_rate,
+                    double max_velocity_rate);
+
+    double* x(size_t particle_idx) { return &pos[particle_idx * ndims]; }
+    double* v(size_t particle_idx) { return &vel[particle_idx * ndims]; }
+};
+
+
+/**
+ * @brief How the particle loop runs.
+ *
+ * Serial      : one thread, no OpenMP team is started. The default: since the particle update is cheap, this is
+ *               the fastest choice unless evaluating the swarm is expensive.
+ * CpuParallel : the particle loop runs on several threads (OpenMP), see PSOSettings::threads. Pays off when
+ *               evaluating one iteration's swarm in C++ costs well over the OpenMP start-up (tens of microseconds).
+ *
+ * Results never depend on the backend or the thread count.
+ */
+enum class PSOBackend {
+    Serial,
+    CpuParallel,
+};
+
+
+/**
+ * @brief Settings for one PSO run.
+ *
+ * Every field has a default, so only the ones you care about need setting, e.g.
+ *      PSOSettings settings;
+ *      settings.iterations = 500;
+ *      settings.verbose = true;
+ *
+ * The defaults reproduce the original optimizer (v0.1) exactly.
+ */
+struct PSOSettings {
+    int iterations {100};                   //Iterations to run the loop for.
+    size_t particles {20};                  //Number of particles.
+    double inertia {0.729};                 //Inertia term. Default is 0.729 to ensure stability (Clerc-Kennedy).
+    double acceleration1 {1.49445};         //Acceleration (Cognitive Influence) term. Defaults to 1.49445 (stability).
+    double acceleration2 {1.49445};         //Acceleration (Social Influence) term. Defaults to 1.49445 (stability).
+    double max_velocity_rate {0.15};        //Velocity clamp, as a fraction of the domain width (unit hypercube). Same meaning as pymoo's max_velocity_rate.
+    double initial_velocity_rate {0.02};    //Initial velocities are uniform in [-rate, rate] (unit hypercube), then clamped. 0 starts the swarm at rest.
+    unsigned long long seed {42};           //Seed: the whole run is one wyrand stream started from it (see pso_detail::first_draw).
+    bool default_bounds {false};            //Ignore lo/hi and optimize purely in the unit hypercube.
+    PSOBackend backend {PSOBackend::Serial};//Serial (one thread) or CpuParallel (OpenMP particle loop).
+    std::optional<int> threads {};          //CpuParallel only: number of threads. Empty = all cores. Must stay empty for Serial.
+
+    //Console output.
+    bool verbose {false};                   //Start/end summary and a line every verbose_interval iterations.
+    int verbose_interval {1};               //Print every this many iterations when verbose.
+    bool diagnostics {false};               //Time every section of the loop and print a breakdown.
+    int diagnostics_interval {0};           //Print a diagnostics line every this many iterations. 0 = about 10 lines per run.
+
+    //Files. Everything goes in <run_dir>/<optimizer_dir>/. An empty run_dir means the current folder.
+    std::string run_dir {""};               //Run folder the optimizer folder is created in.
+    std::string optimizer_dir {"optimizer"};//Name of the optimizer folder inside run_dir.
+    bool save_loss {false};                 //Save the global best value of every iteration to loss.csv (columns: iteration, f).
+    bool save_history {false};              //Save every particle of every iteration to history.csv (iteration, particle, x0 ... x{d-1}, f) and the bounds to domain.csv (dim, lo, hi). Any d. The file has n * iterations rows of d + 3 values: slow and large for big runs.
+};
+
+
+/**
+ * @brief Result from PSO
+ *
+ * Contains an array to store the minima locations and the smallest obtained functional value.
+ */
+struct PSOResult {
+    std::vector<double> best_pos;       //Best position in PHYSICAL coordinates.
+    double best_val;                    //Objective value at best_pos.
+    std::vector<double> loss_history;   //Global best value after every iteration.
+    long long evaluations {0};          //Number of objective evaluations.
+    PSODiagnostics diagnostics;         //Timings of the run.
+};
+
+
+/**
+ * @brief Called once per iteration (after the global best update) with the iteration number.
+ *
+ * Optional. The Python binding uses it to check for Ctrl+C during long C++ runs. Throwing from it stops the run.
+ */
+using PSOIterationHook = std::function<void(int)>;
+
+
+//---------------------------------------------------------------------------
+//INTERNALS. Shared by run_pso and run_pso_batch, not meant to be called directly.
+namespace pso_detail {
+
+//Number of threads the particle loop runs on: 1 for Serial, the requested count or all cores for CpuParallel.
+//Without OpenMP every run is serial.
+inline int resolve_threads(const PSOSettings& settings){
+#ifdef _OPENMP
+    if(settings.backend == PSOBackend::Serial) return 1;
+    return settings.threads.value_or(omp_get_max_threads());
+#else
+    (void)settings;
+    return 1;
+#endif
+}
+
+/**
+ * @brief Position of a particle's first random number of a block in the run's single wyrand stream.
+ *
+ * Block 0 initializes the swarm (per dimension: position, velocity), block i + 1 is iteration i (per dimension:
+ * r1, r2). Every (block, particle) pair owns one cell of 2 ndims numbers, numbered with the Cantor pairing
+ * (b + j)(b + j + 1) / 2 + j, a one-to-one map that needs neither the swarm size nor the iteration count.
+ * So a particle's random numbers never depend on n_particles or iterations, and the run can be recreated from
+ * the seed alone, in any order and on any thread.
+ */
+inline std::uint64_t first_draw(size_t ndims, std::uint64_t block, size_t particle_idx){
+    const std::uint64_t diagonal {block + particle_idx};
+    const std::uint64_t cell {diagonal * (diagonal + 1) / 2 + particle_idx};   //diagonal * (diagonal + 1) is even: exact.
+    return 2 * static_cast<std::uint64_t>(ndims) * cell;
+}
+
+/**
+ * @brief Velocity and position update of one particle mapped to physical coordinates.
+ *
+ * This is the main update function.
+ * r1 and r2 are read straight from the run's random stream at fixed positions, so no generator is built and
+ * any thread can move any particle.
+ */
+inline void update_particle(GBSwarmTopology& swarm_state, size_t particle_idx, int iteration, const PSOSettings& settings,
+                            const std::vector<double>& search_lo, const std::vector<double>& search_hi, double* xphys){
+
+    const size_t ndims {swarm_state.ndims};
+    const double vmax {settings.max_velocity_rate};
+
+    //This particle's random numbers in this iteration: its cell in block iteration + 1 of the stream, two per dimension.
+    const std::uint64_t start {wyrand::stream_start(settings.seed)};
+    const std::uint64_t first {first_draw(ndims, static_cast<std::uint64_t>(iteration) + 1, particle_idx)};
+
+    for(size_t d = 0; d < ndims; ++d){
+        const size_t index {particle_idx * ndims + d};
+        double& pos {swarm_state.pos[index]};
+        double& vel {swarm_state.vel[index]};
+
+        //Velocity update and clamp. Skipped on iteration 0 as a slight burn in: the swarm first moves with its initial
+        //velocity, which the constructor has already clamped.
+        if(iteration != 0){
+            const double r1 {wyrand::draw_unit(start, first + 2 * d)};
+            const double r2 {wyrand::draw_unit(start, first + 2 * d + 1)};
+            const double cognitive_influence {swarm_state.pbest_pos[index] - pos};
+            const double social_influence {swarm_state.gbest_pos[d] - pos};
+
+            vel = (settings.inertia * vel)                          //Inertia Term.
+                + (settings.acceleration1 * r1 * cognitive_influence) //Cognitive Influence Term.
+                + (settings.acceleration2 * r2 * social_influence);   //Social Influence Term.
+            vel = std::clamp(vel, -vmax, vmax);
+        }
+
+        //Particle Position Update
+        pos = pos + vel;
+
+        //Boundary pass: a particle that leaves the unit hypercube is put on the wall and its velocity flips.
+        if(pos < 0.0){
+            pos = 0.0;
+            vel = -vel;
+        }
+        else if(pos > 1.0){
+            pos = 1.0;
+            vel = -vel;
+        }
+    }
+
+    //Map to physical coordinates for the objective.
+    const double* pos_ptr {swarm_state.x(particle_idx)};
+    for(size_t d = 0; d < ndims; ++d){
+        xphys[d] = search_lo[d] + pos_ptr[d] * (search_hi[d] - search_lo[d]);
+    }
+}
+
+/**
+ * @brief Compute Local Best for one particle.
+ */
+inline void update_personal_best(GBSwarmTopology& swarm_state, size_t particle_idx, double f_val){
+    if(f_val < swarm_state.pbest_val[particle_idx]){
+        swarm_state.pbest_val[particle_idx] = f_val;
+        const double* pos_ptr {swarm_state.x(particle_idx)};
+        std::copy(pos_ptr, pos_ptr + swarm_state.ndims, &swarm_state.pbest_pos[particle_idx * swarm_state.ndims]);
+    }
+}
+
+/**
+ * @brief Check for global best (serial, after every particle of the iteration is done).
+ */
+inline void update_global_best(GBSwarmTopology& swarm_state){
+    const size_t ndims {swarm_state.ndims};
+
+    //Loop over all particles, check personal best to current gbest, and update if necessary.
+    for(size_t particle_idx = 0; particle_idx < swarm_state.nparticles; ++particle_idx){
+        if(swarm_state.pbest_val[particle_idx] < swarm_state.gbest_val){
+            swarm_state.gbest_val = swarm_state.pbest_val[particle_idx];
+            const double* best {&swarm_state.pbest_pos[particle_idx * ndims]};
+            std::copy(best, best + ndims, swarm_state.gbest_pos.begin());
+        }
+    }
+}
+
+/**
+ * @brief Validate the inputs and build the bounds used by the optimizer.
+ */
+inline void validate_and_build_bounds(size_t ndims, const std::vector<double>& lo, const std::vector<double>& hi,
+                                      const PSOSettings& settings, std::vector<double>& search_lo,
+                                      std::vector<double>& search_hi){
+
+    //Some control flows for the input.
+    if(settings.particles == 0 || ndims == 0) throw std::invalid_argument("Number of particles and dimensions must not be 0!");
+    if(settings.iterations < 0) throw std::invalid_argument("Iterations must not be negative!");
+    if(!(settings.max_velocity_rate > 0.0)) throw std::invalid_argument("max_velocity_rate must be greater than 0!");
+    if(!(settings.initial_velocity_rate >= 0.0)) throw std::invalid_argument("initial_velocity_rate must not be negative!");
+    if(settings.backend == PSOBackend::Serial && settings.threads)
+        throw std::invalid_argument("threads only applies to the CpuParallel backend!");
+    if(settings.threads && *settings.threads < 1) throw std::invalid_argument("threads must be at least 1 (leave it empty for all cores)!");
+    if(settings.verbose_interval < 1) throw std::invalid_argument("verbose_interval must be at least 1!");
+    if(settings.diagnostics_interval < 0) throw std::invalid_argument("diagnostics_interval must not be negative!");
+    if(settings.optimizer_dir.empty() && (settings.save_loss || settings.save_history))
+        throw std::invalid_argument("optimizer_dir must not be empty when saving files!");
+
+    //The last random number of the run sits in cell (iterations, n - 1) of the stream (see first_draw).
+    //Checked in floating point with a 2^63 limit for margin, so positions can never wrap around 2^64.
+    const long double diagonal {static_cast<long double>(settings.iterations) + static_cast<long double>(settings.particles)};
+    const long double cells {diagonal * (diagonal + 1.0L) / 2.0L + static_cast<long double>(settings.particles)};
+    if(2.0L * static_cast<long double>(ndims) * cells >= 0x1p63L)
+        throw std::invalid_argument("Run too large for one random stream (iterations, particles or d)!");
+
+    //The bounds used in this optimizer: the unit hypercube, overwritten with the user's bounds.
+    search_lo.assign(ndims, 0.0);
+    search_hi.assign(ndims, 1.0);
+    if(!settings.default_bounds){
+
+        //Size mismatch arguments.
+        if(lo.size() != ndims || hi.size() != ndims)
+            throw std::invalid_argument("Lower bound and upper bound arrays must have d entries");
+
+        //Ensure that lower bounds are actually lower than higher bounds (and are real numbers).
+        for(size_t d = 0; d < ndims; ++d){
+            if(!std::isfinite(lo[d]) || !std::isfinite(hi[d])) throw std::invalid_argument("Bounds must be finite numbers!");
+            if(!(lo[d] < hi[d])) throw std::invalid_argument("Need the lower bound to be smaller than the higher bound!");
+        }
+        search_lo = lo;
+        search_hi = hi;
+    }
+}
+
+
+/**
+ * @brief The PSO loop shared by both evaluation modes.
+ *
+ * Batch == false: objective is a C++ objective double(const double* x, size_t d). The particle update and the objective
+ *                 run together in one parallel loop.
+ * Batch == true : objective is double(const double* X, size_t n, size_t d, double* f). It fills f[0..n) for the n x d
+ *                 row-major positions in X and returns the seconds spent inside the objective itself (or a negative
+ *                 number if it did not measure it). It is called from one thread, outside any parallel region.
+ *
+ * Timings, console output and files are handled by the functions in pso_diagnostics.hpp.
+ */
+template <bool Batch, typename Objective>
+PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<double>& lo, const std::vector<double>& hi,
+                     const PSOSettings& settings, const PSOIterationHook& on_iteration){
+
+    const auto run_start {Clock::now()};
+
+    std::vector<double> search_lo, search_hi;
+    validate_and_build_bounds(ndims, lo, hi, settings, search_lo, search_hi);
+
+    const size_t nparticles {settings.particles};
+    const int iterations {settings.iterations};
+    const int threads {resolve_threads(settings)};
+    const bool print_diagnostics {settings.diagnostics};
+    const bool talk {settings.verbose || settings.diagnostics};
+    const int diagnostics_interval {settings.diagnostics_interval > 0 ? settings.diagnostics_interval : std::max(1, iterations / 10)};
+
+    //Timings of the whole run, and of the current diagnostics window (reset every diagnostics_interval iterations).
+    PSODiagnostics stats(threads, Batch, print_diagnostics);
+    PSODiagnostics window(threads, Batch, print_diagnostics);
+    int window_start {0};
+
+    //Create and initialize the particle swarm.
+    GBSwarmTopology swarm_state(nparticles, ndims, settings.seed, settings.initial_velocity_rate, settings.max_velocity_rate);
+
+    //Physical coordinates of every particle (row-major, nparticles x ndims) and their objective values.
+    //Allocated once, each particle only ever touches its own row, so this is thread safe.
+    std::vector<double> xphys(nparticles * ndims);
+    std::vector<double> fvals(nparticles);
+
+    //Loss history: the global best value after every iteration.
+    PSOResult result;
+    result.loss_history.reserve(static_cast<size_t>(iterations));
+
+    //All optimizer files go in <run_dir>/<optimizer_dir>/, so they sit next to the rest of the run's data.
+    //The particle history (any dimension) is opt-in: it writes nparticles * iterations rows.
+    const std::filesystem::path output_folder {std::filesystem::path(settings.run_dir) / settings.optimizer_dir};
+    const bool track_history {settings.save_history};
+    std::ofstream history_file;
+    if(track_history){
+        history_file = open_history_file(output_folder, ndims);
+        write_domain_csv(output_folder, search_lo, search_hi);
+    }
+
+    if(talk) print_start_banner(settings, ndims, threads, Batch, output_folder);
+
+    stats.setup_s = seconds_between(run_start, Clock::now());
+
+    //Iteration Loop.
+    for(int iteration = 0; iteration < iterations; ++iteration){
+        const auto iter_start {Clock::now()};
+        IterationTimes times;
+
+        if constexpr (!Batch){
+            //Particles are independent within an iteration, so they are evaluated in parallel.
+            //Static scheduling is being used here for some more robustness.
+            double update_acc {0.0}, objective_acc {0.0};
+            #pragma omp parallel for schedule(static, 1) num_threads(threads) if(threads > 1) reduction(+:update_acc, objective_acc)
+            for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
+                double* x {&xphys[particle_idx * ndims]};
+                if(print_diagnostics){
+                    const auto t0 {Clock::now()};
+                    update_particle(swarm_state, particle_idx, iteration, settings, search_lo, search_hi, x);
+                    const auto t1 {Clock::now()};
+                    const double f_val {objective(static_cast<const double*>(x), ndims)};
+                    const auto t2 {Clock::now()};
+                    fvals[particle_idx] = f_val;
+                    update_personal_best(swarm_state, particle_idx, f_val);
+                    update_acc += seconds_between(t0, t1) + seconds_between(t2, Clock::now());
+                    objective_acc += seconds_between(t1, t2);
+                }
+                else{
+                    update_particle(swarm_state, particle_idx, iteration, settings, search_lo, search_hi, x);
+                    const double f_val {objective(static_cast<const double*>(x), ndims)};
+                    fvals[particle_idx] = f_val;
+                    update_personal_best(swarm_state, particle_idx, f_val);
+                }
+            }
+            times.swarm_s = seconds_between(iter_start, Clock::now());
+            times.update_s = update_acc;
+            times.objective_s = objective_acc;
+        }
+        else{
+            //Move every particle in parallel, then hand the whole swarm to the batch objective in one call.
+            #pragma omp parallel for schedule(static, 1) num_threads(threads) if(threads > 1)
+            for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
+                update_particle(swarm_state, particle_idx, iteration, settings, search_lo, search_hi, &xphys[particle_idx * ndims]);
+            }
+            const auto t_moved {Clock::now()};
+            times.swarm_s = seconds_between(iter_start, t_moved);
+            times.update_s = times.swarm_s;
+
+            const double inner {objective(static_cast<const double*>(xphys.data()), nparticles, ndims, fvals.data())};
+            const auto t_evaluated {Clock::now()};
+            times.evaluate_s = seconds_between(t_moved, t_evaluated);
+            times.objective_s = inner >= 0.0 ? inner : times.evaluate_s;
+
+            for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
+                update_personal_best(swarm_state, particle_idx, fvals[particle_idx]);
+            }
+        }
+
+        //Check for global best.
+        const auto t_best {Clock::now()};
+        update_global_best(swarm_state);
+        result.loss_history.push_back(swarm_state.gbest_val);
+        const auto t_output {Clock::now()};
+        times.best_s = seconds_between(t_best, t_output);
+        if constexpr (Batch){
+            //The personal best loop above also counts as best bookkeeping.
+            times.best_s += seconds_between(iter_start, t_best) - times.swarm_s - times.evaluate_s;
+        }
+
+        //Output of this iteration: history rows (physical coordinates, exactly what was evaluated) and the progress line
+        //(iteration 0 is the burn in).
+        if(track_history) append_history(history_file, iteration, xphys, fvals, ndims);
+        const double elapsed_ms {1000.0 * seconds_between(iter_start, Clock::now())};
+        if(settings.verbose && iteration > 0 && (iteration % settings.verbose_interval == 0 || iteration == iterations - 1)){
+            print_iteration_line(iteration, swarm_state.gbest_val, elapsed_ms);
+        }
+
+        //Accumulate the timings.
+        times.output_s = seconds_between(t_output, Clock::now());
+        add_iteration(stats, times, nparticles);
+        add_iteration(window, times, nparticles);
+
+        //Diagnostics line every diagnostics_interval iterations (and at the end).
+        if(print_diagnostics && ((iteration + 1) % diagnostics_interval == 0 || iteration == iterations - 1)){
+            const auto t_diag {Clock::now()};
+            print_diagnostics_window(window, window_start, iteration, swarm_state.gbest_val);
+            window.reset_times();
+            window_start = iteration + 1;
+            stats.output_s += seconds_between(t_diag, Clock::now());
+        }
+
+        if(on_iteration) on_iteration(iteration);
+    }
+
+    //Close the history and write the loss history.
+    const auto t_files {Clock::now()};
+    if(track_history){
+        history_file.close();
+    }
+    if(settings.save_loss){
+        const std::filesystem::path loss_file {write_loss_csv(output_folder, result.loss_history)};
+        if(talk) print_saved_file("loss history", loss_file);
+    }
+    if(track_history && talk) print_saved_file("particle history", output_folder / HISTORY_FILENAME);
+    stats.output_s += seconds_between(t_files, Clock::now());
+
+    //Return the best point in physical coordinates.
+    result.best_val = swarm_state.gbest_val;
+    result.best_pos.resize(ndims);
+    for(size_t d = 0; d < ndims; ++d){
+        result.best_pos[d] = search_lo[d] + swarm_state.gbest_pos[d] * (search_hi[d] - search_lo[d]);
+    }
+    result.evaluations = stats.evaluations;
+    stats.total_s = seconds_between(run_start, Clock::now());
+
+    if(talk) print_end_summary(result.best_val, result.best_pos, result.evaluations, stats.total_s);
+    if(print_diagnostics) print_diagnostics_table(stats, iterations);
+
+    result.diagnostics = stats;
+    return result;
+}
+
+} //namespace pso_detail
+
+
+/**
+ * @brief Standard Particle Swarm Optimizer (C++ objective, parallel evaluation).
+ *
+ * This function runs a standard particle swarm optimization on an input loss function.
+ * Every particle is moved and evaluated in parallel (OpenMP), so the objective must be thread safe.
+ *
+ * @tparam ObjectiveFunction Anything callable as double f(const double* x, size_t d): a function, a lambda, or an example problem (see exampleProblems/).
+ * @param f Input objective function. Gets the position in PHYSICAL coordinates.
+ * @param ndims Number of dimensions.
+ * @param lo Array for lower bounds. (These should be physical for proper resizing)
+ * @param hi Array for upper bounds. (Should be physical for proper resizing)
+ * @param settings Iterations, particles, coefficients, output... (see PSOSettings, every field has a default).
+ * @param on_iteration Optional hook called after every iteration.
+ * @return PSOResult
+ */
+template <typename ObjectiveFunction>
+PSOResult run_pso(ObjectiveFunction f, size_t ndims, const std::vector<double>& lo, const std::vector<double>& hi,
+                  const PSOSettings& settings = PSOSettings{}, const PSOIterationHook& on_iteration = {}){
+    return pso_detail::run_engine<false>(f, ndims, lo, hi, settings, on_iteration);
+}
+
+
+/**
+ * @brief Standard Particle Swarm Optimizer (batch objective, one call per iteration).
+ *
+ * The particle update still runs in parallel, but the objective is called once per iteration with the whole swarm,
+ * from the calling thread and outside any parallel region. This is the mode for objectives that are not thread safe
+ * or that evaluate many points at once more efficiently (e.g. vectorized Python/numpy code).
+ *
+ * @tparam BatchObjective Callable as double f(const double* X, size_t n, size_t d, double* out).
+ *                        X holds n positions (row-major, n x d, PHYSICAL coordinates), out must be filled with the n values.
+ *                        Return the seconds spent inside the objective itself, or a negative number if not measured.
+ */
+template <typename BatchObjective>
+PSOResult run_pso_batch(BatchObjective f, size_t ndims, const std::vector<double>& lo, const std::vector<double>& hi,
+                        const PSOSettings& settings = PSOSettings{}, const PSOIterationHook& on_iteration = {}){
+    return pso_detail::run_engine<true>(f, ndims, lo, hi, settings, on_iteration);
+}
+
+
+/**
+ * @brief Standard Particle Swarm Optimizer, original (v0.1) call signature.
+ *
+ * Kept so existing code still compiles. It forwards to run_pso, see PSOSettings for what every argument means.
+ *
+ * @param optimizer_name Run folder the optimizer files are saved in (inside its optimizer/ subfolder).
+ *                       history.csv (every particle of every iteration) and domain.csv (the bounds) are also saved when this is set.
+ *                       If empty, only the loss history is saved, to ./optimizer/.
+ * @param loss_history Save the global best value of every iteration to <optimizer_name>/optimizer/loss.csv (columns: iteration, f).
+ * @return PSOResult
+ */
+template <typename ObjectiveFunction>
+PSOResult spsoptimzer(
+    ObjectiveFunction f,
+    int it,
+    size_t n,
+    size_t d,
+    const std::vector<double>& lo,
+    const std::vector<double>& hi,
+    bool default_bounds,
+    double inertia = 0.729,
+    double acceleration1 = 1.49445,
+    double acceleration2 = 1.49445,
+    unsigned long long seed = 42,
+    bool verbose = true,
+    const std::string& optimizer_name = "",
+    bool loss_history = false)
+{
+    PSOSettings settings;
+    settings.iterations = it;
+    settings.particles = n;
+    settings.default_bounds = default_bounds;
+    settings.inertia = inertia;
+    settings.acceleration1 = acceleration1;
+    settings.acceleration2 = acceleration2;
+    settings.seed = seed;
+    settings.verbose = verbose;
+    settings.run_dir = optimizer_name;
+    settings.save_history = !optimizer_name.empty();
+    settings.save_loss = loss_history;
+    settings.backend = PSOBackend::CpuParallel;  //The original optimizer always ran on all cores.
+    return run_pso(f, d, lo, hi, settings);
+}
