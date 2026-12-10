@@ -286,7 +286,9 @@ def pso(
     if is_cpp_problem:
         return _pso.optimize_problem(objective, dims, lo_list, hi_list, settings)
     if vectorized:
-        return _pso.optimize_python(objective, dims, lo_list, hi_list, settings)
+        return _pso.optimize_python_objective(
+            objective, dims, lo_list, hi_list, settings
+        )
 
     # Helper function for the non-vectorized case. It evaluates the objective one row at a time.
     def evaluate_rows(points: np.ndarray) -> np.ndarray:
@@ -296,4 +298,6 @@ def pso(
             values[ii] = objective(points[ii])
         return values
 
-    return _pso.optimize_python(evaluate_rows, dims, lo_list, hi_list, settings)
+    return _pso.optimize_python_objective(
+        evaluate_rows, dims, lo_list, hi_list, settings
+    )

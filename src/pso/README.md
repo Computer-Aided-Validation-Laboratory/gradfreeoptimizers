@@ -7,8 +7,9 @@ This folder holds the C++ engine behind `gfo.pso`. This page covers:
 
 | File | What it holds |
 |---|---|
-| `pso.hpp` | Everything public: `PSOSettings`, `PSOResult`, `PSODiagnostics`, `run_pso`, `run_pso_batch`, and the engine itself (`pso_detail::run_engine`, a template shared by both modes). |
-| `pso.cpp` | Swarm initialization (`gbinitializer`) and the wall reflection (`reflect_unit`). |
+| `pso.hpp` | Everything public: `GBSwarmTopology`, `PSOSettings`, `PSOResult`, `run_pso`, `run_pso_batch`, and the engine itself (`pso_detail::run_engine`, a template shared by both modes, with the particle update and wall reflection). |
+| `pso.cpp` | The `GBSwarmTopology` constructor, which also initializes the swarm. |
+| `pso_diagnostics.hpp`, `pso_diagnostics.cpp` | Everything a run reports: `PSODiagnostics` (timings), the console output and the output files (`history.csv`, `domain.csv`, `loss.csv`). Kept out of `run_engine` so the loop reads as the algorithm. |
 | `wyrand.hpp` | The random number stream (wyrand). Any number in it can be computed directly from its position. |
 | `pso_bindings.cpp` | The pybind11 module `gfo._pso`: settings, results, the C++ example problems and the two entry points used by `gfo.pso`. |
 
@@ -77,7 +78,7 @@ A run evaluates exactly $n \cdot T$ points (`result.evaluations`).
 ### 1.4 Details that matter
 
 - **Burn-in at $t = 0$.** No velocity update happens in the first iteration, so every particle first moves once with its initial velocity, and only then is it evaluated. The random initial positions are never evaluated themselves. pymoo, for example, evaluates them.
-- **The clamp applies at $t = 0$ too**, so a large `initial_velocity_rate` is cut to `max_velocity_rate`.
+- **The initial velocities are clamped too**, when the swarm is created, so a large `initial_velocity_rate` is cut to `max_velocity_rate`.
 - **Order of updates.** Personal bests are updated as each particle is evaluated. The global best is updated once per iteration, after all particles. Within an iteration every particle sees the same $g$ (synchronous gbest), and that is why the particle loop can run in parallel.
 - **Walls.** A particle that leaves the box is put on the wall, and its velocity in that dimension flips. It is not re-sampled, and it doesn't wrap around.
 - **NaN.** `NaN < anything` is false, so a NaN value never becomes a personal or global best. If every value is NaN, the result is `best_val = inf`, and `best_pos = lo` because the global best is never set.
