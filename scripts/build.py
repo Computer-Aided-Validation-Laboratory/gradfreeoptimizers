@@ -6,6 +6,8 @@ Usage (from anywhere, with the project's Python environment active):
     python scripts/build.py --target example   # C++ example -> build/gfo_example
     python scripts/build.py --target all --cxx path/to/g++ --native
 
+The C++ example program is examples/cpp_example.cpp.
+
 On Windows the default compiler is MSYS2 ucrt64 g++
 (C:/msys64/ucrt64/bin/g++.exe), override it with --cxx or the CXX environment
 variable. The GCC runtime, OpenMP and winpthread are linked statically, so the
@@ -36,7 +38,7 @@ BUILD_DIR = ROOT / "build"
 MODULE_NAME = "_pso"
 ENGINE_SOURCES = (SRC_DIR / "pso" / "pso.cpp", SRC_DIR / "pso" / "pso_diagnostics.cpp")
 EXTENSION_SOURCES = (*ENGINE_SOURCES, SRC_DIR / "pso" / "pso_bindings.cpp")
-EXAMPLE_SOURCES = (SRC_DIR / "main.cpp", *ENGINE_SOURCES)
+EXAMPLE_SOURCES = (ROOT / "examples" / "cpp_example.cpp", *ENGINE_SOURCES)
 EXAMPLE_NAME = "gfo_example"
 
 WINDOWS_DEFAULT_CXX = Path("C:/msys64/ucrt64/bin/g++.exe")

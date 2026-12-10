@@ -1,4 +1,4 @@
-"""The standalone C++ example program (src/main.cpp), built without Python.
+"""The standalone C++ example program (examples/cpp_example.cpp), built without Python.
 
 Its first run (Rastrigin, d = 2, 24 particles, 200 iterations, default seed)
 saves its files, so the pure C++ build can be compared with the Python
@@ -27,7 +27,7 @@ EXECUTABLE = (
     / ("gfo_example.exe" if sys.platform == "win32" else "gfo_example")
 )
 TIMEOUT_S = 120
-# The first run in main.cpp.
+# The first run in examples/cpp_example.cpp.
 EXAMPLE_RUN = {"d": 2, "n_particles": 24, "iterations": 200}
 
 
@@ -64,7 +64,7 @@ def test_pure_cpp_build_matches_the_python_binding(
 ) -> None:
     """The standalone C++ program and the Python binding give the same run.
 
-    Same engine, two builds: the loss history main.cpp saves must equal the
+    Same engine, two builds: the loss history the C++ example saves must equal the
     one gfo.pso returns, up to the 12 digits written to the file.
     """
     run_dir, _ = example_run

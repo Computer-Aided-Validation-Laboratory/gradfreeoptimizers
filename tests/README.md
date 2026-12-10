@@ -44,7 +44,7 @@ pytest tests/test_pso_rng.py -v        # one file
 | `test_problems.py` | ~190 | **The example problems:** values computed by hand, independent textbook loop versions, Python against C++ agreement, and the known minima. |
 | `test_pso_gold.py` | ~6 | **Regression gold:** SHA-256 hashes of every evaluated point, plus loss histories, for runs that between them use every setting. They catch *any* accidental change of results. |
 | `test_post.py` | ~41 | **Post-processing:** history files of any dimension are read back correctly (cross-checked against a replay of the run). Every figure and animation builds for the dimensions it supports, and refuses the others. Animation settings are validated, and malformed files raise. |
-| `test_cpp_example.py` | ~3 | **The standalone C++ program** (`src/main.cpp`) gives the same run as the Python binding, and its files work with `gfo.post`. Marked `slow`, and skipped if `build/gfo_example` isn't built. |
+| `test_cpp_example.py` | ~3 | **The standalone C++ program** (`examples/cpp_example.cpp`) gives the same run as the Python binding, and its files work with `gfo.post`. Marked `slow`, and skipped if `build/gfo_example` isn't built. |
 
 ### Validation
 

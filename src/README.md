@@ -33,8 +33,9 @@ gfo is a C++ library with a thin Python layer on top. This folder holds both. Th
 | [`gfo/`](gfo/) | Python | The installable package (`import gfo`). |
 | [`gfo/optimizer.py`](gfo/optimizer.py) | Python | `gfo.pso` and `gfo.EBackend`. It validates arguments, turns them into `PSOSettings`, and calls the right C++ entry point. |
 | [`gfo/problems/`](gfo/problems/) | Python | numpy versions of the example problems, all implementing `gfo.problems.IProblem`. |
-| [`gfo/post/`](gfo/post/) | Python | Post-processing of saved runs, for any dimension. The pieces: <ul><li>`loaders.py` reads the CSV files into `OptimizerHistory` (`positions` with shape `(iterations, particles, d)`, `f`, `lo`, `hi`).</li><li>`plots.py` builds the figures and animations for d = 1, 2 and 3, plus space-time (d ≤ 12) and pair projections (d ≤ 6).</li><li>`options.py` holds `AnimationSettings` (frames, fps and the 3D cloud opacity).</li><li>`savers.py` writes figures and animations.</li><li>`workflow.py` (`save_optimizer_figures`) picks every figure that fits the run's dimension.</li><li>`constants.py` holds the file and column names, which must match what `pso.hpp` writes.</li></ul> |
-| [`main.cpp`](main.cpp) | C++ | A standalone example program that uses the engine and problems with no Python. |
+| [`gfo/post/`](gfo/post/) | Python | Post-processing of saved runs, for any dimension. The pieces: <ul><li>`loaders.py` reads the CSV files into `OptimizerHistory` (`positions` with shape `(iterations, particles, d)`, `f`, `lo`, `hi`).</li><li>`plots.py` builds the figures and animations for d = 1, 2 and 3, plus space-time (d ≤ 12) and pair projections (d ≤ 6).</li><li>`options.py` holds `AnimationSettings` (frames, fps and the 3D cloud opacity).</li><li>`savers.py` writes figures and animations.</li><li>`workflow.py` (`save_optimizer_figures`) picks every figure that fits the run's dimension.</li><li>`constants.py` holds the file and column names, which must match what `pso_diagnostics.cpp` writes.</li></ul> |
+
+A standalone C++ example program, which uses the engine and problems with no Python, is in [`examples/cpp_example.cpp`](../examples/cpp_example.cpp).
 
 ## Build artifacts
 
@@ -43,7 +44,7 @@ Nothing in `src/` needs compiling except the extension. `python scripts/build.py
 | Target | Sources | Output |
 |---|---|---|
 | `--target extension` (default) | `pso/pso.cpp`, `pso/pso_diagnostics.cpp`, `pso/pso_bindings.cpp` | `src/gfo/_pso<EXT_SUFFIX>` (e.g. `_pso.cp312-win_amd64.pyd`), next to the Python files |
-| `--target example` | `main.cpp`, `pso/pso.cpp`, `pso/pso_diagnostics.cpp` | `build/gfo_example(.exe)` |
+| `--target example` | `../examples/cpp_example.cpp`, `pso/pso.cpp`, `pso/pso_diagnostics.cpp` | `build/gfo_example(.exe)` |
 
 The build flags are C++23, `-O3`, OpenMP and `-ffp-contract=off` (for bit-exact results). On Windows the runtime is linked statically. `import gfo` fails with a clear message if the extension is missing or was built for another Python.
 

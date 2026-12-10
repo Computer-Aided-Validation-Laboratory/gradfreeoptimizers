@@ -226,7 +226,7 @@ settings.iterations = 500;
 PSOResult result {run_pso(problem, 10, lo, hi, settings)};
 ```
 
-See [src/pso/README.md](src/pso/README.md#6-using-the-engine-from-c) and [src/main.cpp](src/main.cpp).
+See [src/pso/README.md](src/pso/README.md#6-using-the-engine-from-c) and [examples/cpp_example.cpp](examples/cpp_example.cpp).
 
 ## Benchmark against pymoo
 

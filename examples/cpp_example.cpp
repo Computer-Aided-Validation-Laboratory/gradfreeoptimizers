@@ -1,9 +1,10 @@
 /**
- * @file main.cpp
+ * @file cpp_example.cpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
  * @brief C++ example: using the particle swarm optimizer and the example problems without Python.
  *
- * Build:  python scripts/build.py --example-only     ->  build/gfo_example(.exe)
+ * Build:  python scripts/build.py --target example     ->  build/gfo_example(.exe)
+ * Run:    build/gfo_example                            (from the repository root)
  * Plot:   python scripts/plot_optimizer.py -r cpp_example_run   (after running the example)
  *
  * @version 0.1

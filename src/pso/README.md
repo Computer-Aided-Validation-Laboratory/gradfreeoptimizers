@@ -229,7 +229,7 @@ PSOResult result {run_pso(problem, d, lo, hi, settings)};
 - Both entry points take an optional `PSOIterationHook`, `void(int iteration)`, which is called after every iteration. Throwing from it stops the run. The Python binding uses it to check for Ctrl+C.
 - `default_bounds = true` ignores `lo` and `hi` and searches $[0, 1]^d$ directly.
 - `spsoptimzer(...)` is the original v0.1 call signature. It is kept so old code compiles, and it always uses `CpuParallel`.
-- [`src/main.cpp`](../main.cpp) is a commented example program. Build it with `python scripts/build.py --target example`.
+- [`examples/cpp_example.cpp`](../../examples/cpp_example.cpp) is a commented example program. Build it with `python scripts/build.py --target example`.
 
 ## 7. Scope and limitations (v0.1)
 
