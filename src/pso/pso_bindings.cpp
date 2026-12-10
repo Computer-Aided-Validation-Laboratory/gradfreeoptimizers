@@ -4,7 +4,7 @@
  * @brief Python binding (pybind11) of the particle swarm optimizer and the C++ example problems: the gfo._pso module.
  *
  * Two ways to run from Python:
- *  1. optimize_python(objective, d, lo, hi, settings)
+ *  1. optimize_python_objective(objective, d, lo, hi, settings)
  *     objective(X) gets an (n, d) numpy array (one row per particle, PHYSICAL coordinates) and returns n values.
  *     It is called ONCE per iteration, from the calling thread. The swarm update in between runs in C++ (OpenMP) with
  *     the GIL released, so no OpenMP thread ever touches Python.
@@ -28,6 +28,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <iomanip>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -86,8 +87,8 @@ PSOResult run_without_gil(const PSOSettings& settings, Function&& fn){
 /**
  * @brief Optimize a Python objective. It is called once per iteration with the whole swarm.
  */
-PSOResult optimize_python(py::object objective, size_t d, const std::vector<double>& lo, const std::vector<double>& hi,
-                          const PSOSettings& settings){
+PSOResult optimize_python_objective(py::object objective, size_t d, const std::vector<double>& lo,
+                                    const std::vector<double>& hi, const PSOSettings& settings){
 
     if(!PyCallable_Check(objective.ptr())) throw py::type_error("objective must be callable: objective(X) -> n values");
 
@@ -301,7 +302,7 @@ PYBIND11_MODULE(_pso, m){
         });
 
     //OPTIMIZERS.
-    m.def("optimize_python", &optimize_python,
+    m.def("optimize_python_objective", &optimize_python_objective,
         py::arg("objective"), py::arg("d"), py::arg("lo"), py::arg("hi"), py::arg("settings") = PSOSettings{},
         "Run PSO on a vectorized Python objective f(X) -> n values, X has shape (n, d) in physical coordinates.");
 

@@ -272,8 +272,8 @@ def test_objective_cannot_disturb_the_swarm_through_its_input() -> None:
 def test_low_level_binding_matches_gfo_pso(name: str) -> None:
     """gfo.pso adds no behaviour of its own on top of the C++ binding.
 
-    Calling _pso.optimize_problem and _pso.optimize_python directly with the
-    same settings must give the same run as gfo.pso.
+    Calling _pso.optimize_problem and _pso.optimize_python_objective directly
+    with the same settings must give the same run as gfo.pso.
     """
     problem = getattr(gfo.cpp_problems, name)()
     settings = _pso.PSOSettings()
@@ -286,7 +286,8 @@ def test_low_level_binding_matches_gfo_pso(name: str) -> None:
     friendly = gfo.pso(problem, problem.lo, problem.hi, d=3, **SMALL)
     assert_same_run(friendly, _pso.optimize_problem(problem, 3, lo, hi, settings))
     assert_same_run(
-        friendly, _pso.optimize_python(problem.evaluate, 3, lo, hi, settings)
+        friendly,
+        _pso.optimize_python_objective(problem.evaluate, 3, lo, hi, settings),
     )
 
 
@@ -303,7 +304,7 @@ def test_low_level_default_bounds_search_the_unit_box() -> None:
     settings.default_bounds = True
     recorder = SwarmRecorder(evaluate_unit_rastrigin)
     # The bounds are ignored, even invalid ones.
-    _pso.optimize_python(recorder.evaluate, 2, [], [], settings)
+    _pso.optimize_python_objective(recorder.evaluate, 2, [], [], settings)
     points = recorder.stack_points()
 
     assert np.all((points >= 0.0) & (points <= 1.0))

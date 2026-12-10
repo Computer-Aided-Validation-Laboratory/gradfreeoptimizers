@@ -34,8 +34,9 @@ PACKAGE_DIR = SRC_DIR / "gfo"
 BUILD_DIR = ROOT / "build"
 
 MODULE_NAME = "_pso"
-EXTENSION_SOURCES = (SRC_DIR / "pso" / "pso.cpp", SRC_DIR / "pso" / "pso_bindings.cpp")
-EXAMPLE_SOURCES = (SRC_DIR / "main.cpp", SRC_DIR / "pso" / "pso.cpp")
+ENGINE_SOURCES = (SRC_DIR / "pso" / "pso.cpp", SRC_DIR / "pso" / "pso_diagnostics.cpp")
+EXTENSION_SOURCES = (*ENGINE_SOURCES, SRC_DIR / "pso" / "pso_bindings.cpp")
+EXAMPLE_SOURCES = (SRC_DIR / "main.cpp", *ENGINE_SOURCES)
 EXAMPLE_NAME = "gfo_example"
 
 WINDOWS_DEFAULT_CXX = Path("C:/msys64/ucrt64/bin/g++.exe")

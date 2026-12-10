@@ -29,7 +29,7 @@ gfo is a C++ library with a thin Python layer on top. This folder holds both. Th
 
 | Path | Language | What it is |
 |---|---|---|
-| [`pso/`](pso/) | C++ | The particle swarm engine (`pso.hpp`, `pso.cpp`), its random number stream (`wyrand.hpp`) and the Python binding (`pso_bindings.cpp`). The [README there](pso/README.md) explains the algorithm and implementation. |
+| [`pso/`](pso/) | C++ | The particle swarm engine (`pso.hpp`, `pso.cpp`), its timings and output (`pso_diagnostics.hpp/.cpp`), its random number stream (`wyrand.hpp`) and the Python binding (`pso_bindings.cpp`). The [README there](pso/README.md) explains the algorithm and implementation. |
 | [`exampleProblems/`](exampleProblems/) | C++ | One header per test function: Sphere, Ellipsoid, Rosenbrock, Rastrigin, Ackley, Griewank, Schwefel. `exampleProblems.hpp` includes them all. All of it is header-only. |
 | [`gfo/`](gfo/) | Python | The installable package (`import gfo`). |
 | [`gfo/optimizer.py`](gfo/optimizer.py) | Python | `gfo.pso` and `gfo.EBackend`. It validates arguments, turns them into `PSOSettings`, and calls the right C++ entry point. |
@@ -43,8 +43,8 @@ Nothing in `src/` needs compiling except the extension. `python scripts/build.py
 
 | Target | Sources | Output |
 |---|---|---|
-| `--target extension` (default) | `pso/pso.cpp`, `pso/pso_bindings.cpp` | `src/gfo/_pso<EXT_SUFFIX>` (e.g. `_pso.cp312-win_amd64.pyd`), next to the Python files |
-| `--target example` | `main.cpp`, `pso/pso.cpp` | `build/gfo_example(.exe)` |
+| `--target extension` (default) | `pso/pso.cpp`, `pso/pso_diagnostics.cpp`, `pso/pso_bindings.cpp` | `src/gfo/_pso<EXT_SUFFIX>` (e.g. `_pso.cp312-win_amd64.pyd`), next to the Python files |
+| `--target example` | `main.cpp`, `pso/pso.cpp`, `pso/pso_diagnostics.cpp` | `build/gfo_example(.exe)` |
 
 The build flags are C++23, `-O3`, OpenMP and `-ffp-contract=off` (for bit-exact results). On Windows the runtime is linked statically. `import gfo` fails with a clear message if the extension is missing or was built for another Python.
 
