@@ -92,6 +92,7 @@ def sum_squares_around(centre: float) -> Callable[[np.ndarray], np.ndarray]:
     """Sphere on the unit box with its minimum at x_k = centre."""
 
     def evaluate(points: np.ndarray) -> np.ndarray:
+        """Squared distance of every point to ``centre``."""
         return np.sum((points - centre) ** 2, axis=1)
 
     return evaluate
@@ -482,6 +483,7 @@ def test_result_is_the_running_best_of_every_evaluation(
     hi_array = np.broadcast_to(np.asarray(hi, dtype=float), (D,))
 
     def evaluate_normalized(points: np.ndarray) -> np.ndarray:
+        """Rastrigin of the points mapped back to the unit box."""
         return evaluate_unit_rastrigin((points - lo_array) / (hi_array - lo_array))
 
     recorder = SwarmRecorder(evaluate_normalized)
@@ -532,6 +534,7 @@ def test_nan_values_never_become_the_best() -> None:
     """NaN values are never accepted as a personal or global best."""
 
     def evaluate_with_holes(points: np.ndarray) -> np.ndarray:
+        """Rastrigin, but NaN for every point with x_0 > 0.5."""
         values = evaluate_unit_rastrigin(points)
         return np.where(points[:, 0] > 0.5, np.nan, values)
 

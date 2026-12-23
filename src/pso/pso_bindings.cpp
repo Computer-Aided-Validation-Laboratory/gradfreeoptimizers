@@ -12,6 +12,10 @@
  *     problem is one of the C++ example problems (gfo._pso.problems). The whole run, objective included, stays in C++
  *     with the GIL released and every particle evaluated in parallel.
  *
+ *  3. worker_memory_size, prepare_worker_run, run_worker, abort_worker_run, collect_worker_run
+ *     The shared-memory workers (pso_workers.hpp). gfo/workers.py calls them: run_worker inside every worker process, the
+ *     others in the main program.
+ *
  * Build with scripts/build.py, which puts the module in src/gfo/. Most users call gfo.pso(...) instead of these directly.
  *
  * @version 0.1
@@ -35,6 +39,7 @@
 #include <vector>
 
 #include "pso.hpp"
+#include "pso_workers.hpp"
 #include "exampleProblems/exampleProblems.hpp"
 
 namespace py = pybind11;
@@ -85,6 +90,38 @@ PSOResult run_without_gil(const PSOSettings& settings, Function&& fn){
 
 
 /**
+ * @brief Call a vectorized Python objective with n points (row-major n x dim) and write its n values to out. Needs the GIL.
+ *
+ * @return Seconds spent inside the objective.
+ */
+double call_batch_objective(const py::object& objective, const double* X, size_t n, size_t dim, double* out){
+
+    //A fresh array every call, so Python can keep or modify X without touching the optimizer.
+    py::array_t<double> batch({static_cast<py::ssize_t>(n), static_cast<py::ssize_t>(dim)});
+    std::memcpy(batch.mutable_data(), X, n * dim * sizeof(double));
+
+    const auto t0 {Clock::now()};
+    py::object returned {objective(batch)};
+    const double inner {std::chrono::duration<double>(Clock::now() - t0).count()};
+
+    InputArray values {InputArray::ensure(returned)};
+    if(!values){
+        throw py::type_error("The objective must return n numbers (one per row of X), got an object of type "
+                             + std::string(py::str(py::type::handle_of(returned).attr("__name__"))));
+    }
+    if(static_cast<size_t>(values.size()) != n || values.ndim() > 2){
+        std::ostringstream message;
+        message << "The objective got X with shape (" << n << ", " << dim << ") and must return " << n
+                << " values (one per row), but returned " << values.size() << " value(s) with " << values.ndim()
+                << " dimension(s). If your function takes a single point, pass vectorized=False to gfo.pso.";
+        throw py::value_error(message.str());
+    }
+    std::memcpy(out, values.data(), n * sizeof(double));
+    return inner;
+}
+
+
+/**
  * @brief Optimize a Python objective. It is called once per iteration with the whole swarm.
  */
 PSOResult optimize_python_objective(py::object objective, size_t d, const std::vector<double>& lo,
@@ -96,29 +133,7 @@ PSOResult optimize_python_objective(py::object objective, size_t d, const std::v
     //Only references are captured, so copying this lambda never touches a Python reference count without the GIL.
     auto evaluate = [&objective](const double* X, size_t n, size_t dim, double* out) -> double {
         py::gil_scoped_acquire gil;
-
-        //A fresh array every call, so Python can keep or modify X without touching the optimizer.
-        py::array_t<double> batch({static_cast<py::ssize_t>(n), static_cast<py::ssize_t>(dim)});
-        std::memcpy(batch.mutable_data(), X, n * dim * sizeof(double));
-
-        const auto t0 {Clock::now()};
-        py::object returned {objective(batch)};
-        const double inner {std::chrono::duration<double>(Clock::now() - t0).count()};
-
-        InputArray values {InputArray::ensure(returned)};
-        if(!values){
-            throw py::type_error("The objective must return n numbers (one per row of X), got an object of type "
-                                 + std::string(py::str(py::type::handle_of(returned).attr("__name__"))));
-        }
-        if(static_cast<size_t>(values.size()) != n || values.ndim() > 2){
-            std::ostringstream message;
-            message << "The objective got X with shape (" << n << ", " << dim << ") and must return " << n
-                    << " values (one per row), but returned " << values.size() << " value(s) with " << values.ndim()
-                    << " dimension(s). If your function takes a single point, pass vectorized=False to gfo.pso.";
-            throw py::value_error(message.str());
-        }
-        std::memcpy(out, values.data(), n * sizeof(double));
-        return inner;
+        return call_batch_objective(objective, X, n, dim, out);
     };
 
     return run_without_gil(settings, [&]{ return run_pso_batch(evaluate, d, lo, hi, settings); });
@@ -133,6 +148,50 @@ PSOResult optimize_problem(const Problem& problem, size_t d, const std::vector<d
                            const PSOSettings& settings){
     const Problem local {problem};  //Own copy, so changing the Python object mid-run cannot race with the threads.
     return run_without_gil(settings, [&]{ return run_pso(local, d, lo, hi, settings, SignalCheck{}); });
+}
+
+
+/**
+ * @brief The shared memory of a worker run, as bytes (any writable Python buffer, e.g. SharedMemory.buf).
+ */
+std::byte* get_shared_bytes(const py::buffer& memory){
+    const py::buffer_info info {memory.request(true)};
+    return static_cast<std::byte*>(info.ptr);
+}
+
+
+/**
+ * @brief Run one worker of a worker run. Called inside a worker process, with the GIL held the whole time: the process has
+ * no other Python thread to let in.
+ *
+ * @param vectorized True: the objective gets the points of a group at once, shape (n, d). False: one point, shape (d,).
+ * @return False if the run was aborted by another worker or by the main program.
+ */
+bool run_python_worker(const py::buffer& memory, const py::object& objective, bool vectorized){
+    std::byte* shared {get_shared_bytes(memory)};
+
+    auto evaluate_group = [&objective](const double* X, size_t n, size_t ndims, double* values){
+        call_batch_objective(objective, X, n, ndims, values);
+    };
+    auto evaluate_points = [&objective](const double* X, size_t n, size_t ndims, double* values){
+        for(size_t k = 0; k < n; ++k){
+            //A fresh array every call, so the objective may keep or change its point.
+            py::array_t<double> point(static_cast<py::ssize_t>(ndims));
+            std::memcpy(point.mutable_data(), X + k * ndims, ndims * sizeof(double));
+            const py::object returned {objective(point)};
+            values[k] = PyFloat_AsDouble(returned.ptr());
+            if(values[k] == -1.0 && PyErr_Occurred()) throw py::error_already_set();
+        }
+    };
+
+    try{
+        return vectorized ? pso_workers::run_worker(shared, evaluate_group) : pso_workers::run_worker(shared, evaluate_points);
+    }
+    catch(...){
+        //Tell the other workers, or they would wait for this one forever.
+        pso_workers::abort_run(shared);
+        throw;
+    }
 }
 
 
@@ -305,6 +364,25 @@ PYBIND11_MODULE(_pso, m){
     m.def("optimize_python_objective", &optimize_python_objective,
         py::arg("objective"), py::arg("d"), py::arg("lo"), py::arg("hi"), py::arg("settings") = PSOSettings{},
         "Run PSO on a vectorized Python objective f(X) -> n values, X has shape (n, d) in physical coordinates.");
+
+    //SHARED-MEMORY WORKERS (used by gfo/workers.py).
+    m.def("worker_memory_size", &pso_workers::memory_size, py::arg("settings"), py::arg("d"), py::arg("workers"),
+        "Bytes of shared memory a worker run needs.");
+    m.def("prepare_worker_run", [](const py::buffer& memory, size_t d, const std::vector<double>& lo,
+                                   const std::vector<double>& hi, const PSOSettings& settings, int workers,
+                                   int threads_per_worker, size_t group_size){
+        pso_workers::prepare_run(get_shared_bytes(memory), d, lo, hi, settings, workers, threads_per_worker, group_size);
+    }, py::arg("memory"), py::arg("d"), py::arg("lo"), py::arg("hi"), py::arg("settings"), py::arg("workers"),
+        py::arg("threads_per_worker"), py::arg("group_size"),
+        "Main program: write the settings and the initial swarm to the shared memory.");
+    m.def("run_worker", &run_python_worker, py::arg("memory"), py::arg("objective"), py::arg("vectorized"),
+        "Worker process: take part in the run until it is finished. Returns False if it was aborted.");
+    m.def("keep_freed_memory", &pso_workers::keep_freed_memory,
+        "Worker process: reuse freed memory instead of returning it to the system (Linux only, does nothing elsewhere).");
+    m.def("abort_worker_run", [](const py::buffer& memory){ pso_workers::abort_run(get_shared_bytes(memory)); },
+        py::arg("memory"), "Make every worker stop at its next particle.");
+    m.def("collect_worker_run", [](const py::buffer& memory){ return pso_workers::collect_run(get_shared_bytes(memory)); },
+        py::arg("memory"), "Main program: the result of a finished run.");
 
     //RANDOM STREAM (for tests): the engine's own random numbers, positions start ... start + count - 1.
     m.def("random_bits", [](unsigned long long seed, std::uint64_t start, size_t count){

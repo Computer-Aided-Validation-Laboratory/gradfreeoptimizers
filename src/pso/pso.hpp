@@ -35,6 +35,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -44,6 +45,7 @@
 #endif
 
 #include "wyrand.hpp"
+#include "pso_workers_constants.hpp"
 #include "pso_diagnostics.hpp"
 
 /**
@@ -51,7 +53,10 @@
  *
  * nparticles and ndims are the number of particles and the problem dimensionality.
  *
- * Contains double vectors:
+ * The swarm's numbers live in one block of memory_size(nparticles, ndims) doubles. The swarm either owns that block
+ * (the usual case) or uses memory it is given, e.g. memory shared by several worker processes (pso_workers.hpp).
+ *
+ * Contains views (std::span) into that block:
  * pos --> Position vectors for all particles. Flattened index = particle_idx * ndims + d
  * vel --> Velocity vectors for all particles. Flattened index = particle_idx * ndims + d
  * pbest_pos --> Best position vectors for all particles. Flattened index = particle_idx * ndims + d
@@ -63,7 +68,7 @@
  * x --> Acts as an easy way to go to the first coordinate of a particle without much indexing.
  * v --> Similar to x but for velocity.
  *
- * The constructor also initializes the swarm (see pso.cpp): positions uniform on [0, 1), velocities uniform on
+ * The owning constructor also initializes the swarm (see pso.cpp): positions uniform on [0, 1), velocities uniform on
  * [-initial_velocity_rate, initial_velocity_rate) and clamped to [-max_velocity_rate, max_velocity_rate], drawn from
  * block 0 of the run's random stream (see pso_detail::first_draw). Personal and global bests start at +infinity.
  *
@@ -73,15 +78,51 @@ struct GBSwarmTopology {
     size_t nparticles;
     size_t ndims;
 
-    std::vector<double> pos;
-    std::vector<double> vel;
-    std::vector<double> pbest_pos;
-    std::vector<double> pbest_val;
-    std::vector<double> gbest_pos;
-    double gbest_val = std::numeric_limits<double>::infinity();
+    std::vector<double> owned_memory;   //The swarm's numbers if this program owns them. Empty if they are in shared memory.
+    double* memory_start;               //Address of the first number: in owned_memory, or in the shared memory.
 
+    std::span<double> pos;
+    std::span<double> vel;
+    std::span<double> pbest_pos;
+    std::span<double> pbest_val;
+    std::span<double> gbest_pos;
+    double& gbest_val;
+
+    //Own the memory and initialize the swarm.
     GBSwarmTopology(size_t nparticles_, size_t ndims_, unsigned long long seed, double initial_velocity_rate,
                     double max_velocity_rate);
+
+    //Use the swarm in shared_memory (memory_size doubles) as it is, without initializing it. nullptr: own the memory.
+    GBSwarmTopology(size_t nparticles_, size_t ndims_, double* shared_memory)
+        : nparticles(nparticles_), ndims(ndims_),
+          owned_memory(shared_memory ? 0 : memory_size(nparticles_, ndims_)),
+          memory_start(shared_memory ? shared_memory : owned_memory.data()),
+          pos(memory_start, nparticles_ * ndims_),
+          vel(pos.data() + pos.size(), nparticles_ * ndims_),
+          pbest_pos(vel.data() + vel.size(), nparticles_ * ndims_),
+          pbest_val(pbest_pos.data() + pbest_pos.size(), nparticles_),
+          gbest_pos(memory_start + global_best_offset(nparticles_, ndims_), ndims_),
+          gbest_val(*(gbest_pos.data() + gbest_pos.size())) {}
+
+    //The views point into this swarm's own memory, so it must not be copied.
+    GBSwarmTopology(const GBSwarmTopology&) = delete;
+    GBSwarmTopology& operator=(const GBSwarmTopology&) = delete;
+
+    //Round a number of doubles up to whole cache lines (pso_workers::CACHE_LINE_BYTES).
+    static constexpr size_t round_to_cache_line(size_t doubles) {
+        constexpr size_t per_line {pso_workers::CACHE_LINE_BYTES / sizeof(double)};
+        return (doubles + per_line - 1) / per_line * per_line;
+    }
+
+    //Where the global best starts. Every worker reads it all the time, so it gets cache lines of its own: otherwise every
+    //write to a neighbouring pbest_val would force all of them to fetch it again.
+    static size_t global_best_offset(size_t nparticles_, size_t ndims_) { return round_to_cache_line((3 * ndims_ + 1) * nparticles_); }
+
+    //Number of doubles the swarm needs.
+    static size_t memory_size(size_t nparticles_, size_t ndims_) { return global_best_offset(nparticles_, ndims_) + round_to_cache_line(ndims_ + 1); }
+
+    //Draw the initial positions and velocities, and reset the bests to +infinity.
+    void initialize(unsigned long long seed, double initial_velocity_rate, double max_velocity_rate);
 
     double* x(size_t particle_idx) { return &pos[particle_idx * ndims]; }
     double* v(size_t particle_idx) { return &vel[particle_idx * ndims]; }

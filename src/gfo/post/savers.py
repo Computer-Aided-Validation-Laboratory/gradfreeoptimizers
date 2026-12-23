@@ -7,7 +7,7 @@ from matplotlib import animation as matplotlib_animation
 from matplotlib.animation import FuncAnimation
 from matplotlib.figure import Figure
 
-from gfo.post.constants import ANIMATION_DPI, FIGURE_DPI
+from gfo.constants.post_constants import ANIMATION_DPI, FIGURE_DPI
 from gfo.post.options import (
     DEFAULT_ANIMATION,
     AnimationSettings,

@@ -16,11 +16,16 @@
 
 GBSwarmTopology::GBSwarmTopology(size_t nparticles_, size_t ndims_, unsigned long long seed, double initial_velocity_rate,
                                  double max_velocity_rate)
-    : nparticles(nparticles_), ndims(ndims_),
-      pos(nparticles_ * ndims_), vel(nparticles_ * ndims_),
-      pbest_pos(nparticles_ * ndims_),
-      pbest_val(nparticles_, std::numeric_limits<double>::infinity()),
-      gbest_pos(ndims_) {
+    : GBSwarmTopology(nparticles_, ndims_, nullptr) {
+    initialize(seed, initial_velocity_rate, max_velocity_rate);
+}
+
+void GBSwarmTopology::initialize(unsigned long long seed, double initial_velocity_rate, double max_velocity_rate){
+
+    std::fill(pbest_pos.begin(), pbest_pos.end(), 0.0);
+    std::fill(pbest_val.begin(), pbest_val.end(), std::numeric_limits<double>::infinity());
+    std::fill(gbest_pos.begin(), gbest_pos.end(), 0.0);
+    gbest_val = std::numeric_limits<double>::infinity();
 
     //Block 0 of the run's random stream: per particle and dimension a position, then a velocity.
     //The velocity is drawn even for a zero rate, so the positions never depend on it.

@@ -1,9 +1,8 @@
-"""Constants of the post-processing package.
+"""Constants of the post-processing package, ``gfo.post``.
 
-File and column names mirror what the C++ optimizer (src/pso/pso.hpp) writes
-in ``<run_dir>/<optimizer_dir>/``. 
-
-If the backend naming changes, this is the only place that needs editing.
+File and column names mirror what the C++ optimizer writes in
+``<run_dir>/<optimizer_dir>/`` (src/pso/pso_diagnostics.hpp). If the C++ side
+changes them, change them here too.
 """
 
 HISTORY_FILENAME = "history.csv"  # Written with save_history=True, any d.

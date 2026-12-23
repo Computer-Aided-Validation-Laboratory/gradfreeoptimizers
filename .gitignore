@@ -227,4 +227,5 @@ benchmark_results/
 cpp_example_run/
 python_example_run/
 benchmark/
+archive/
 figures/

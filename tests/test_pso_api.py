@@ -1,12 +1,14 @@
 """The gfo.pso interface: inputs, errors, results, files and console output."""
 
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 import gfo
-from gfo import optimizer
+from gfo.constants import pso_defaults
+from gfo.parallel_settings import count_physical_cores
 from pso_testing import SwarmRecorder
 from tolerances import CSV_RTOL, IMPLEMENTATION_RTOL
 
@@ -17,17 +19,19 @@ def test_python_defaults_match_the_cpp_defaults() -> None:
     """The Python defaults and the C++ PSOSettings defaults are the same."""
     settings = gfo.PSOSettings()
 
-    assert settings.particles == optimizer.DEFAULT_PARTICLES
-    assert settings.iterations == optimizer.DEFAULT_ITERATIONS
-    assert settings.inertia == optimizer.DEFAULT_INERTIA
-    assert settings.acceleration1 == optimizer.DEFAULT_ACCELERATION
-    assert settings.acceleration2 == optimizer.DEFAULT_ACCELERATION
-    assert settings.max_velocity_rate == optimizer.DEFAULT_MAX_VELOCITY_RATE
-    assert settings.initial_velocity_rate == optimizer.DEFAULT_INITIAL_VELOCITY_RATE
-    assert settings.seed == optimizer.DEFAULT_SEED
-    assert settings.optimizer_dir == optimizer.DEFAULT_OPTIMIZER_DIR
+    assert settings.particles == pso_defaults.DEFAULT_PARTICLES
+    assert settings.iterations == pso_defaults.DEFAULT_ITERATIONS
+    assert settings.inertia == pso_defaults.DEFAULT_INERTIA
+    assert settings.acceleration1 == pso_defaults.DEFAULT_ACCELERATION
+    assert settings.acceleration2 == pso_defaults.DEFAULT_ACCELERATION
+    assert settings.max_velocity_rate == pso_defaults.DEFAULT_MAX_VELOCITY_RATE
+    assert (
+        settings.initial_velocity_rate == pso_defaults.DEFAULT_INITIAL_VELOCITY_RATE
+    )
+    assert settings.seed == pso_defaults.DEFAULT_SEED
+    assert settings.optimizer_dir == pso_defaults.DEFAULT_OPTIMIZER_DIR
     assert not settings.default_bounds
-    assert settings.backend == gfo.PSOBackend.SERIAL
+    assert settings.backend == gfo._pso.PSOBackend.SERIAL
     assert settings.threads is None
 
 
@@ -61,14 +65,12 @@ def test_diagnostics_describe_the_run(mode: str) -> None:
     """Diagnostics match the run, and the timed parts never exceed the total."""
     problem = gfo.cpp_problems.Sphere()
     objective = problem if mode == "cpp" else problem.evaluate
+    # A Python objective stays in this process with threads_per_worker=cores.
+    parallel_settings = gfo.ParallelSettings(cores=2)
+    if mode == "batch":
+        parallel_settings = gfo.ParallelSettings(cores=2, threads_per_worker=2)
     result = gfo.pso(
-        objective,
-        problem.lo,
-        problem.hi,
-        d=3,
-        backend=gfo.EBackend.CPU_PARALLEL,
-        threads=2,
-        **SMALL,
+        objective, problem.lo, problem.hi, d=3, parallel=parallel_settings, **SMALL
     )
     stats = result.diagnostics
 
@@ -136,6 +138,7 @@ def test_zero_iterations() -> None:
     calls: list[int] = []
 
     def evaluate(points: np.ndarray) -> np.ndarray:
+        """Record how many points each call gets, and return zeros."""
         calls.append(len(points))
         return np.zeros(len(points))
 
@@ -150,7 +153,7 @@ def test_zero_iterations() -> None:
 def test_single_particle_and_single_dimension() -> None:
     result = gfo.pso(lambda points: points[:, 0] ** 2, -1.0, 1.0, d=1, n_particles=1)
 
-    assert result.evaluations == optimizer.DEFAULT_ITERATIONS
+    assert result.evaluations == pso_defaults.DEFAULT_ITERATIONS
     assert np.isfinite(result.best_val)
 
 
@@ -188,11 +191,25 @@ def test_objective_may_return_any_n_numbers(returned: object) -> None:
         (0.0, 1.0, {"d": 2, "n_particles": 0}),
         (0.0, 1.0, {"d": 2, "iterations": -1}),
         (0.0, 1.0, {"d": 2, "seed": -1}),
-        (0.0, 1.0, {"d": 2, "threads": 4}),
-        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.SERIAL, "threads": 1}),
-        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.CPU_PARALLEL, "threads": 0}),
-        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.CPU_PARALLEL, "threads": -1}),
-        (0.0, 1.0, {"d": 2, "backend": gfo.EBackend.CPU_PARALLEL, "threads": 1.5}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=0)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=-1)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=1.5)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=True)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(threads_per_worker=0)}),
+        (
+            0.0,
+            1.0,
+            {"d": 2, "parallel": gfo.ParallelSettings(cores=4, threads_per_worker=3)},
+        ),
+        (
+            0.0,
+            1.0,
+            {
+                "d": 2,
+                "vectorized": False,
+                "parallel": gfo.ParallelSettings(cores=4, threads_per_worker=2),
+            },
+        ),
         (0.0, 1.0, {"d": 2, "verbose_interval": 0}),
         (0.0, 1.0, {"d": 2, "diagnostics_interval": -1}),
         (0.0, 1.0, {"d": 2, "max_velocity_rate": 0.0}),
@@ -220,23 +237,46 @@ def test_invalid_settings_raise(lo: object, hi: object, kwargs: dict) -> None:
     ("kwargs", "expected_threads"),
     [
         ({}, 1),
-        ({"backend": gfo.EBackend.SERIAL}, 1),
-        ({"backend": gfo.EBackend.CPU_PARALLEL}, gfo.MAX_THREADS),
-        ({"backend": gfo.EBackend.CPU_PARALLEL, "threads": 3}, 3),
+        ({"parallel": gfo.ParallelSettings()}, count_physical_cores()),
+        ({"parallel": gfo.ParallelSettings(cores=3)}, 3),
+        ({"parallel": gfo.ParallelSettings(cores=1)}, 1),
     ],
-    ids=["default", "serial", "parallel_all_cores", "parallel_three"],
+    ids=["serial_default", "physical_cores", "three", "one"],
 )
-def test_backend_sets_the_thread_count(kwargs: dict, expected_threads: int) -> None:
-    """Serial is the default and uses one thread; CPU parallel uses every core
-    unless threads says otherwise."""
+def test_parallel_sets_the_thread_count(kwargs: dict, expected_threads: int) -> None:
+    """Serial is the default and uses one thread. A C++ problem uses every
+    physical core with gfo.ParallelSettings(), or the cores it is given."""
     result = gfo.pso(gfo.cpp_problems.Sphere(), -1.0, 1.0, d=2, **SMALL, **kwargs)
 
     assert result.diagnostics.threads == expected_threads
 
 
-def test_backend_must_be_an_ebackend() -> None:
-    with pytest.raises(TypeError, match="EBackend"):
-        gfo.pso(gfo.cpp_problems.Sphere(), 0.0, 1.0, d=2, backend="cpu_parallel")
+def test_parallel_must_be_parallel_settings() -> None:
+    with pytest.raises(TypeError, match="ParallelSettings"):
+        gfo.pso(gfo.cpp_problems.Sphere(), 0.0, 1.0, d=2, parallel="parallel")
+
+
+@pytest.mark.parametrize(
+    "parallel_settings",
+    [
+        gfo.ParallelSettings(cores=2, threads_per_worker=2),
+        gfo.ParallelSettings(cores=2, groups_per_worker=2),
+    ],
+    ids=["threads_per_worker", "groups_per_worker"],
+)
+def test_python_only_parallel_settings_with_a_cpp_problem_raise(
+    parallel_settings: gfo.ParallelSettings,
+) -> None:
+    problem = gfo.cpp_problems.Sphere()
+    with pytest.raises(ValueError, match="only apply to Python objectives"):
+        gfo.pso(problem, 0.0, 1.0, d=2, parallel=parallel_settings)
+
+
+def test_physical_cores_are_counted() -> None:
+    """At least one physical core, and never more than the logical ones."""
+    logical_cores = os.cpu_count() or 1
+
+    assert 1 <= count_physical_cores() <= logical_cores
 
 
 def test_low_level_threads_with_the_serial_backend_raise() -> None:
@@ -277,6 +317,7 @@ def test_non_numeric_return_raises() -> None:
 @pytest.mark.parametrize("vectorized", [True, False])
 def test_objective_exception_propagates(vectorized: bool) -> None:
     def evaluate_broken(points: np.ndarray) -> np.ndarray:
+        """Always fail, to check that the error reaches the caller."""
         raise RuntimeError("objective failed")
 
     with pytest.raises(RuntimeError, match="objective failed"):

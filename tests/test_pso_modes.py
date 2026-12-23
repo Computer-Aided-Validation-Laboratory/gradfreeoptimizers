@@ -16,6 +16,7 @@ import pytest
 
 import gfo
 from gfo import _pso
+from gfo.parallel_settings import count_physical_cores
 from pso_testing import SwarmRecorder, evaluate_unit_rastrigin, record_unit_run
 
 SMALL = {"n_particles": 16, "iterations": 60, "seed": 3}
@@ -62,6 +63,7 @@ def test_elementwise_visits_the_same_points_as_vectorized() -> None:
     single_points: list[np.ndarray] = []
 
     def evaluate_point(point: np.ndarray) -> float:
+        """Record a copy of the point, then evaluate it."""
         single_points.append(point.copy())
         return float(problem.evaluate(point[np.newaxis, :])[0])
 
@@ -82,20 +84,25 @@ def test_results_do_not_depend_on_threads(mode: str) -> None:
 
     Every random number of a run has a fixed position in the run's stream,
     so which thread moves a particle cannot matter. Compared: serial, and
-    the CPU parallel backend on 1, 2, 3 threads and on all cores (None).
+    1, 2, 3 threads and every physical core. A Python objective stays in
+    this process (threads_per_worker = cores).
     """
     problem = gfo.cpp_problems.Ackley()
     objective = problem if mode == "cpp" else problem.evaluate
     results = [gfo.pso(objective, problem.lo, problem.hi, d=6, **SMALL)]
-    for threads in (1, 2, 3, None):
+    for cores in (1, 2, 3, count_physical_cores()):
+        parallel_settings = gfo.ParallelSettings(cores=cores)
+        if mode == "batch":
+            parallel_settings = gfo.ParallelSettings(
+                cores=cores, threads_per_worker=cores
+            )
         results.append(
             gfo.pso(
                 objective,
                 problem.lo,
                 problem.hi,
                 d=6,
-                backend=gfo.EBackend.CPU_PARALLEL,
-                threads=threads,
+                parallel=parallel_settings,
                 **SMALL,
             )
         )
@@ -114,6 +121,7 @@ def test_same_seed_reproduces_and_other_seeds_differ() -> None:
     problem = gfo.problems.Rastrigin()
 
     def run(seed: int) -> gfo.PSOResult:
+        """Run the problem with ``seed`` and the small settings."""
         settings = {**SMALL, "seed": seed}
         return gfo.pso(problem.evaluate, problem.lo, problem.hi, d=4, **settings)
 
@@ -145,7 +153,7 @@ def test_a_longer_run_extends_a_shorter_one() -> None:
 @pytest.mark.parametrize(
     "neutral",
     [
-        {"backend": gfo.EBackend.CPU_PARALLEL, "threads": 3},
+        {"parallel": gfo.ParallelSettings(cores=3, threads_per_worker=3)},
         {"verbose": True, "verbose_interval": 7},
         {"diagnostics": True, "diagnostics_interval": 5},
         {"save_loss": True, "save_history": True},
@@ -258,6 +266,7 @@ def test_objective_cannot_disturb_the_swarm_through_its_input() -> None:
     """
 
     def evaluate_and_scribble(points: np.ndarray) -> np.ndarray:
+        """Evaluate, then overwrite the points the optimizer passed in."""
         values = evaluate_unit_rastrigin(points)
         points[:] = np.nan
         return values

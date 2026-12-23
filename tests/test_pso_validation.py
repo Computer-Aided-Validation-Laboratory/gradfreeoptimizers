@@ -265,18 +265,22 @@ class TextbookProblem:
 
 
 def evaluate_booth(x: np.ndarray) -> np.ndarray:
+    """Booth function. Minimum 0 at (1, 3). One point per row of x."""
     return (x[:, 0] + 2 * x[:, 1] - 7) ** 2 + (2 * x[:, 0] + x[:, 1] - 5) ** 2
 
 
 def evaluate_matyas(x: np.ndarray) -> np.ndarray:
+    """Matyas function. Minimum 0 at (0, 0). One point per row of x."""
     return 0.26 * (x[:, 0] ** 2 + x[:, 1] ** 2) - 0.48 * x[:, 0] * x[:, 1]
 
 
 def evaluate_himmelblau(x: np.ndarray) -> np.ndarray:
+    """Himmelblau's function. Minimum 0 at four points, e.g. (3, 2)."""
     return (x[:, 0] ** 2 + x[:, 1] - 11) ** 2 + (x[:, 0] + x[:, 1] ** 2 - 7) ** 2
 
 
 def evaluate_goldstein_price(x: np.ndarray) -> np.ndarray:
+    """Goldstein-Price function. Minimum 3 at (0, -1). One point per row of x."""
     a, b = x[:, 0], x[:, 1]
     first = 1 + (a + b + 1) ** 2 * (
         19 - 14 * a + 3 * a**2 - 14 * b + 6 * a * b + 3 * b**2
@@ -288,6 +292,7 @@ def evaluate_goldstein_price(x: np.ndarray) -> np.ndarray:
 
 
 def evaluate_beale(x: np.ndarray) -> np.ndarray:
+    """Beale function. Minimum 0 at (3, 0.5). One point per row of x."""
     a, b = x[:, 0], x[:, 1]
     return (
         (1.5 - a + a * b) ** 2
@@ -297,16 +302,19 @@ def evaluate_beale(x: np.ndarray) -> np.ndarray:
 
 
 def evaluate_mccormick(x: np.ndarray) -> np.ndarray:
+    """McCormick function. Minimum -1.9133 at (-0.54719, -1.54719)."""
     a, b = x[:, 0], x[:, 1]
     return np.sin(a + b) + (a - b) ** 2 - 1.5 * a + 2.5 * b + 1
 
 
 def evaluate_three_hump_camel(x: np.ndarray) -> np.ndarray:
+    """Three-hump camel function. Minimum 0 at (0, 0). One point per row of x."""
     a, b = x[:, 0], x[:, 1]
     return 2 * a**2 - 1.05 * a**4 + a**6 / 6 + a * b + b**2
 
 
 def evaluate_levi13(x: np.ndarray) -> np.ndarray:
+    """Levi function N.13. Minimum 0 at (1, 1). One point per row of x."""
     a, b = x[:, 0], x[:, 1]
     return (
         np.sin(3 * np.pi * a) ** 2
@@ -316,6 +324,7 @@ def evaluate_levi13(x: np.ndarray) -> np.ndarray:
 
 
 def evaluate_easom(x: np.ndarray) -> np.ndarray:
+    """Easom function. Minimum -1 at (pi, pi). One point per row of x."""
     a, b = x[:, 0], x[:, 1]
     return -np.cos(a) * np.cos(b) * np.exp(-((a - np.pi) ** 2 + (b - np.pi) ** 2))
 

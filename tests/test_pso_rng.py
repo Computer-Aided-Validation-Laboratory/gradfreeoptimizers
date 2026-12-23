@@ -23,7 +23,8 @@ import numpy as np
 import pytest
 
 import gfo
-from gfo import _pso, optimizer
+from gfo import _pso
+from gfo.constants import pso_defaults
 from pso_testing import (
     KS_CRITICAL_FACTOR,
     UNIT_HI,
@@ -65,11 +66,11 @@ SEED_42_FIRST_BITS = [
 SPLITMIX64_INPUT = 0x9E3779B97F4A7C15
 SPLITMIX64_FIRST_OUTPUT = 0xE220A8397B1DCDAF
 DEFAULT_SETTINGS = {
-    "inertia": optimizer.DEFAULT_INERTIA,
-    "acceleration1": optimizer.DEFAULT_ACCELERATION,
-    "acceleration2": optimizer.DEFAULT_ACCELERATION,
-    "max_velocity_rate": optimizer.DEFAULT_MAX_VELOCITY_RATE,
-    "initial_velocity_rate": optimizer.DEFAULT_INITIAL_VELOCITY_RATE,
+    "inertia": pso_defaults.DEFAULT_INERTIA,
+    "acceleration1": pso_defaults.DEFAULT_ACCELERATION,
+    "acceleration2": pso_defaults.DEFAULT_ACCELERATION,
+    "max_velocity_rate": pso_defaults.DEFAULT_MAX_VELOCITY_RATE,
+    "initial_velocity_rate": pso_defaults.DEFAULT_INITIAL_VELOCITY_RATE,
 }
 
 
@@ -337,14 +338,15 @@ def test_particles_do_not_depend_on_the_swarm_size() -> None:
 
 
 def record_hash(seed: int) -> str:
-    """Trajectory hash of a short unit-box run on the CPU parallel backend."""
+    """Trajectory hash of a short unit-box run on 4 threads of this process."""
+    parallel_settings = gfo.ParallelSettings(cores=4, threads_per_worker=4)
     recorder, _ = record_unit_run(
         evaluate_unit_rastrigin,
         3,
         n_particles=12,
         iterations=40,
         seed=seed,
-        backend=gfo.EBackend.CPU_PARALLEL,
+        parallel=parallel_settings,
     )
     return calc_trajectory_hash(recorder.stack_points(), recorder.stack_values())
 

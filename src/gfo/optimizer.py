@@ -11,54 +11,35 @@ Python interface to the C++ particle swarm optimizer.
   between runs in C++. With ``vectorized=False`` it takes a
   single point of shape (d,) and is called once per particle.
 
-``backend`` picks how the particle loop runs: serial (default) or on several
-threads (``EBackend.CPU_PARALLEL``, OpenMP; for a C++ problem the objective
-is evaluated in parallel too). For the same seed and settings every mode and
-backend visits exactly the same points.
+A run is serial unless it gets ``parallel=``, a ``gfo.ParallelSettings``
+configured before the call (see gfo/parallel_settings.py). A C++ problem then
+runs on several threads, a Python objective in several worker processes. For
+the same seed and settings every mode and parallel setting visits exactly the
+same points.
 """
 
 from collections.abc import Callable, Sequence
-from enum import Enum
 from pathlib import Path
 
 import numpy as np
 
 from gfo import _pso
-
-#### DEFAULTS ####
-# Inertia and accelerations are the Clerc-Kennedy constriction values.
-DEFAULT_PARTICLES = 20
-DEFAULT_ITERATIONS = 100
-DEFAULT_INERTIA = 0.729
-DEFAULT_ACCELERATION = 1.49445
-# Velocity clamp, as a fraction of the domain width (non-dimensionalized).
-DEFAULT_MAX_VELOCITY_RATE = 0.15
-# Initial velocities are uniform in +/- this fraction of the domain width.
-DEFAULT_INITIAL_VELOCITY_RATE = 0.02
-DEFAULT_SEED = 42
-DEFAULT_OPTIMIZER_DIR = "optimizer"
-
-
-
-class EBackend(Enum):
-    """How the particle loop runs.
-
-    SERIAL runs on one thread and is the default: the particle update is
-    cheap, so starting threads costs more than it saves unless evaluating the
-    swarm is expensive. CPU_PARALLEL runs the particle loop on several
-    threads (OpenMP), all cores unless ``threads`` says otherwise; it pays off
-    for expensive C++ objectives. Results never depend on the backend.
-    """
-
-    SERIAL = "serial"
-    CPU_PARALLEL = "cpu_parallel"
-
-
-# The matching C++ setting of every backend.
-CPP_BACKENDS: dict[EBackend, _pso.PSOBackend] = {
-    EBackend.SERIAL: _pso.PSOBackend.SERIAL,
-    EBackend.CPU_PARALLEL: _pso.PSOBackend.CPU_PARALLEL,
-}
+from gfo.constants.pso_defaults import (
+    DEFAULT_ACCELERATION,
+    DEFAULT_INERTIA,
+    DEFAULT_INITIAL_VELOCITY_RATE,
+    DEFAULT_ITERATIONS,
+    DEFAULT_MAX_VELOCITY_RATE,
+    DEFAULT_OPTIMIZER_DIR,
+    DEFAULT_PARTICLES,
+    DEFAULT_SEED,
+)
+from gfo.parallel_settings import (
+    ParallelLayout,
+    ParallelSettings,
+    calc_parallel_layout,
+)
+from gfo.workers import run_pso_with_workers
 
 # Loading the C++ problems. This is done using the union operator.
 CppProblem = (
@@ -109,8 +90,7 @@ def pso(
     initial_velocity_rate: float = DEFAULT_INITIAL_VELOCITY_RATE,
     seed: int = DEFAULT_SEED,
     vectorized: bool = True,
-    backend: EBackend = EBackend.SERIAL,
-    threads: int | None = None,
+    parallel: ParallelSettings | None = None,
     verbose: bool = False,
     verbose_interval: int = 1,
     diagnostics: bool = False,
@@ -161,12 +141,23 @@ def pso(
     vectorized : bool
         Whether a Python objective takes the whole swarm (True) or one point
         (False). Must be True for a C++ problem.
-    backend : EBackend
-        ``EBackend.SERIAL`` (default, one thread) or
-        ``EBackend.CPU_PARALLEL`` (particle loop on several threads).
-    threads : int, optional
-        Number of threads for ``EBackend.CPU_PARALLEL``, all cores if not
-        given. Only valid with that backend.
+    parallel : ParallelSettings, optional
+        Run on several cores; serial (one core) if not given. Configure it
+        before the call, then pass it in::
+
+            parallel_settings = gfo.ParallelSettings(cores=8)
+            gfo.pso(objective, lo, hi, d=10, parallel=parallel_settings)
+
+        ``gfo.ParallelSettings()`` uses every physical core. A C++ problem
+        runs on threads. A Python objective runs in worker processes that
+        move, evaluate and remember their own particles in shared memory; a
+        vectorized one then gets a group of points per call, shape (group, d),
+        instead of the whole swarm. ``threads_per_worker`` trades worker
+        processes for C++ threads inside each (see ``gfo.ParallelSettings``). Same results as a serial run, as long as
+        a point's value does not depend on the other points in the call.
+        With worker processes, the objective must be picklable, a script must
+        call ``gfo.pso`` under ``if __name__ == "__main__":``, and console
+        output and saved files are not available yet.
     verbose : bool
         Print a start and end summary and a line every ``verbose_interval``
         iterations.
@@ -224,6 +215,20 @@ def pso(
             "vectorized=False only applies to Python objectives, Don't use it with a C++ problem!"
         )
 
+    # How the cores are used. None: one core.
+    layout: ParallelLayout | None = None
+    if parallel is not None:
+        layout = calc_parallel_layout(
+            parallel, is_cpp_problem=is_cpp_problem, vectorized=vectorized
+        )
+    uses_workers: bool = layout is not None and layout.workers > 1
+    has_output: bool = verbose or diagnostics or save_loss or save_history
+    if uses_workers and has_output:
+        raise ValueError(
+            "Worker processes do not support verbose, diagnostics, save_loss "
+            "or save_history yet"
+        )
+
     # lo_array, hi_array: shape=(1,) for a scalar bound, (d,) otherwise.
     lo_array: np.ndarray = np.atleast_1d(np.asarray(lo, dtype=float))
     hi_array: np.ndarray = np.atleast_1d(np.asarray(hi, dtype=float))
@@ -254,16 +259,13 @@ def pso(
     settings.particles = validate_integer(n_particles, "n_particles", minimum=1)
     settings.iterations = validate_integer(iterations, "iterations", minimum=0)
     settings.seed = validate_integer(seed, "seed", minimum=0)
-    if not isinstance(backend, EBackend):
-        raise TypeError(f"backend must be a gfo.EBackend, got {backend!r}")
-    if threads is not None and backend is not EBackend.CPU_PARALLEL:
-        raise ValueError(
-            "threads only applies to backend=EBackend.CPU_PARALLEL, "
-            f"got threads={threads!r} with {backend}"
-        )
-    settings.backend = CPP_BACKENDS[backend]
-    if threads is not None:
-        settings.threads = validate_integer(threads, "threads", minimum=1)
+    # Threads of this process. Worker processes each run the loop serially.
+    threads: int = 1
+    if layout is not None and not uses_workers:
+        threads = layout.threads_per_worker
+    if threads > 1:
+        settings.backend = _pso.PSOBackend.CPU_PARALLEL
+        settings.threads = threads
     settings.verbose_interval = validate_integer(
         verbose_interval, "verbose_interval", minimum=1
     )
@@ -285,6 +287,18 @@ def pso(
     # Run the optimizer for C++ problems or vectorized objectives. This is easier to do.
     if is_cpp_problem:
         return _pso.optimize_problem(objective, dims, lo_list, hi_list, settings)
+    if uses_workers:
+        return run_pso_with_workers(
+            objective,
+            dims,
+            lo_list,
+            hi_list,
+            settings,
+            layout.workers,
+            layout.threads_per_worker,
+            layout.groups_per_worker,
+            vectorized=vectorized,
+        )
     if vectorized:
         return _pso.optimize_python_objective(
             objective, dims, lo_list, hi_list, settings
@@ -292,7 +306,8 @@ def pso(
 
     # Helper function for the non-vectorized case. It evaluates the objective one row at a time.
     def evaluate_rows(points: np.ndarray) -> np.ndarray:
-        # points: shape=(n, d), values: shape=(n,).
+        """Call the one-point objective on every row of ``points``, shape
+        (n, d), and return the n values. The engine only calls batches."""
         values: np.ndarray = np.empty(points.shape[0])
         for ii in range(points.shape[0]):
             values[ii] = objective(points[ii])
