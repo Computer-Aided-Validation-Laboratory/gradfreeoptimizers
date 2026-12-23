@@ -1,0 +1,14 @@
+\begin{table}[H]
+\centering\small
+\caption{C++ objectives: speedup of gfo (version A) over pygmo's fastest setting (\texttt{pso}, \texttt{pso\_gen}, or \texttt{pso\_gen} with threads). Median and range over 5 test functions, 10 runs each, 1000 iterations.}
+\begin{tabular}{rrrr}
+\toprule
+$d$ & particles & gfo, 1 thread & gfo, faster of 1 and 16 threads \\
+\midrule
+2 & 20 & 1.88 (1.59--1.90) & 1.88 (1.59--1.90) \\
+10 & 100 & 2.35 (2.09--4.24) & 3.08 (2.71--4.24) \\
+30 & 300 & 2.75 (1.98--4.87) & 9.21 (3.68--11.7) \\
+50 & 500 & 2.72 (2.09--5.19) & 9.90 (6.87--10.8) \\
+\bottomrule
+\end{tabular}
+\end{table}

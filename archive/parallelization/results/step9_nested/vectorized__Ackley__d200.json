@@ -1,0 +1,15 @@
+{
+  "session": "20261222-105751",
+  "seconds": 387.3110707509999,
+  "optimum_check": 4.440892098500626e-16,
+  "lo": -32.768,
+  "hi": 32.768,
+  "power_before": {
+    "on_mains": false,
+    "battery_percent": 78
+  },
+  "power_after": {
+    "on_mains": false,
+    "battery_percent": 70
+  }
+}

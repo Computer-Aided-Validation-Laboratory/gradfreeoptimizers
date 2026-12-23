@@ -1,0 +1,53 @@
+{
+  "settings": {
+    "group": "vectorized",
+    "setups": [
+      "gfo-py",
+      "gfo-py-threads",
+      "gfo-py-workers",
+      "gfo-py-workers-g1",
+      "gfo-py-nested-t2",
+      "gfo-py-nested-t4"
+    ],
+    "problems": [
+      "Sphere",
+      "Rastrigin",
+      "Ackley"
+    ],
+    "dims": [
+      50,
+      100,
+      200
+    ],
+    "iterations": 1000,
+    "runs": 10,
+    "heavy_runs": 5,
+    "cores": 8,
+    "seed_base": 1000,
+    "tolerance": 0.0001,
+    "time_objective": true
+  },
+  "setups": {
+    "gfo-py": "gfo.pso with the vectorized Python objective, serial: one call per iteration with the whole swarm.",
+    "gfo-py-threads": "gfo.pso, vectorized, ParallelSettings(cores, threads_per_worker=cores): one call per iteration, the particles moved on cores C++ threads.",
+    "gfo-py-workers": "gfo.pso, vectorized, ParallelSettings(cores): cores worker processes on a swarm in shared memory, 4 groups of particles per worker, one call per group.",
+    "gfo-py-workers-g1": "As gfo-py-workers with groups_per_worker=1: one call per worker and iteration.",
+    "gfo-py-nested-t2": "gfo.pso, vectorized, ParallelSettings(cores, threads_per_worker=2): cores / 2 worker processes, each moving its groups (4 per worker) on 2 C++ threads and evaluating each group in one call.",
+    "gfo-py-nested-t4": "As gfo-py-nested-t2 with threads_per_worker=4: cores / 4 worker processes with 4 threads each."
+  },
+  "environment": {
+    "date": "2026-12-22T10:57:51",
+    "python": "3.10.12",
+    "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+    "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+    "logical_cores": 16,
+    "physical_cores": 8,
+    "numpy": "1.26.4",
+    "gfo": "0.1.0",
+    "gfo_openmp": true,
+    "power": {
+      "on_mains": true,
+      "battery_percent": 92
+    }
+  }
+}

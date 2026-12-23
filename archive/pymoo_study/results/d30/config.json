@@ -1,0 +1,47 @@
+{
+  "config": {
+    "iterations": 1000,
+    "runs": 10,
+    "tol": 0.0001,
+    "dims": [
+      30
+    ],
+    "problems": [
+      "Sphere",
+      "Ellipsoid",
+      "Rosenbrock",
+      "Rastrigin",
+      "Ackley",
+      "Griewank",
+      "Schwefel"
+    ],
+    "backends": [
+      "pymoo",
+      "gfo-py",
+      "gfo-cpp",
+      "gfo-py-par",
+      "gfo-cpp-par"
+    ],
+    "mode": "vectorized",
+    "threads": null,
+    "inertia": 0.729,
+    "acceleration1": 1.49445,
+    "acceleration2": 1.49445,
+    "max_velocity_rate": 0.15,
+    "seed_base": 1000,
+    "pymoo_lhs": false,
+    "time_objective": true
+  },
+  "environment": {
+    "date": "2026-12-04T13:51:12",
+    "python": "3.12.6",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
+    "numpy": "2.5.5",
+    "pymoo": "0.6.2",
+    "gfo": "0.1.0",
+    "gfo_openmp": true,
+    "gfo_max_threads": 16,
+    "gfo_parallel_threads": 16
+  }
+}

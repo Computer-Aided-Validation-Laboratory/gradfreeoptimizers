@@ -1,0 +1,17 @@
+\begin{table}[H]
+\centering\small
+\caption{Wall time per iteration in \textmu s, median of 6 runs, for C with the fastest and slowest run. C: 4 groups per worker. Own pool: pygmo with a hand-built pool of 8 processes. $^*$From a second session, a few minutes later.}
+\begin{tabular}{lrrrrrr}
+\toprule
+ &  & A, & C, & pygmo, & own pool, & own pool, \\
+function & particles & 1 thread & 8 workers & 1 thread & 4 groups & 1 group$^*$ \\
+\midrule
+light & 100 & 19.9 & 34.5 (31.6--39.2) & 95.1 & 5152 & 1665 \\
+light & 1000 & 157 & 77.6 (69.2--98.3) & 697 & 6544 & 2184 \\
+light & 5000 & 981 & 206 (175--244) & 2658 & 7721 & 4072 \\
+heavier & 100 & 1662 & 402 (376--432) & 1524 & 5888 & 1600 \\
+heavier & 1000 & 32878 & 2617 (2307--4635) & 44185 & 5803 & 6626 \\
+heavier & 5000 & 197960 & 23976 (23124--24635) & 213489 & 32643 & 116859 \\
+\bottomrule
+\end{tabular}
+\end{table}

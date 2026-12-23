@@ -1,0 +1,22 @@
+\begin{table}[H]
+\centering\small
+\caption{Everything else. Variants and topologies are not compared: they are planned for gfo as a separate project.}
+\begin{tabular}{*{3}{L{5cm}}}
+\toprule
+ & gfo & pygmo 2.19.5 \\
+\midrule
+Solved runs, 5 test functions, same settings & 79 of 200 & \texttt{pso\_gen}: 79 of 200, \texttt{pso}: 82 \\
+Better results over 200 seeds & Lennard-Jones with $d = 54$ and $144$ & Lennard-Jones with $d = 294$ \\
+ & no significant difference on a simulation fit &  \\
+Python objective, vectorized and parallel & built in (version C) & with a pool the user writes \\
+Same result for any number of workers & yes, checked bit for bit & same best values with and without threads \\
+Continue a finished run & no & yes \\
+Constraints or several objectives in PSO & no & no \\
+Algorithms other than PSO & no & yes \\
+Windows & yes; B and C have only run on Linux & through conda, no PyPI wheel \\
+Installation & compiled from source & PyPI wheel for Linux \\
+Python objectives with NumPy~2 & yes & its PyPI wheel passes wrong values \\
+Figures, animations, full history & yes & no \\
+\bottomrule
+\end{tabular}
+\end{table}

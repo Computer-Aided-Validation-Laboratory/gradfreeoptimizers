@@ -1,0 +1,11 @@
+{
+  "backends": "['limit']",
+  "workers": "[1, 2, 4, 8, 16]",
+  "particles": "[100]",
+  "dims": "10",
+  "levels": "[2500, 25000]",
+  "repeats": "5",
+  "output": "/mnt/d/Projects/Placement/Codes/dev/gradfreeoptimizers/parallelization_improvement/results/smoke_quiet",
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "python": "3.10.12"
+}

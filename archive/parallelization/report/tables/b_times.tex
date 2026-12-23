@@ -1,0 +1,17 @@
+\begin{table}[H]
+\centering\small
+\caption{Wall time per run in ms, median of 8 runs, for B with the fastest and slowest run. 100 particles, $d = 10$, one point per call.}
+\begin{tabular}{lrrrrrr}
+\toprule
+evaluation & iterations & A, 1 thread & B, 8 workers & pygmo, 1 thread & pygmo pool, 8 & limit, 8 \\
+\midrule
+0.8 \textmu s & 200 & 16.2 & 4.90 (4.31--10.8) & 34.2 & 453 & 3.68 \\
+7.4 \textmu s & 200 & 142 & 28.5 (23.6--120) & 158 & 614 & 28.5 \\
+19 \textmu s & 200 & 361 & 91.9 (70.9--318) & 380 & 535 & 86.0 \\
+38 \textmu s & 150 & 547 & 136 (114--271) & 610 & 542 & 151 \\
+79 \textmu s & 100 & 753 & 195 (159--524) & 758 & 450 & 219 \\
+793 \textmu s & 20 & 1714 & 335 (295--763) & 1709 & 397 & 397 \\
+7.6 ms & 2 & 1712 & 444 (347--1156) & 1642 & 460 & 457 \\
+\bottomrule
+\end{tabular}
+\end{table}

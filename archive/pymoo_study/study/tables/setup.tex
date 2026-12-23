@@ -1,0 +1,25 @@
+\begin{table}[H]
+\centering
+\small
+\caption{Benchmark setup.}
+\label{tab:setup}
+\begin{tabular}{lp{0.62\linewidth}}
+\toprule
+Problems & Sphere, Ellipsoid, Rosenbrock, Rastrigin, Ackley, Griewank, Schwefel \\
+Dimensions $d$ & 2, 10, 30, 50 \\
+Swarm size $n$ & $\max(20, 10d)$: 20, 100, 300, 500 \\
+Iterations & 1000 \\
+Runs per case & 10 (seeds 1000 to 1009, the same for every backend) \\
+Success tolerance & $f - f^* < 0.0001$ \\
+Inertia, accelerations & 0.729, 1.49445, 1.49445 \\
+Velocity clamp & 0.15 of the domain width \\
+Objective calls & vectorized (whole swarm per call) \\
+pymoo & 0.6.2, adaptive off, pertube\_best off, uniform random initial positions, 1 thread \\
+gfo & 0.1.0, serial and CPU parallel (16 threads) \\
+Machine & Intel64 Family 6 Model 141 Stepping 1, GenuineIntel \\
+Software & Python 3.12.6, numpy 2.5.5, Windows-11-10.0.26300-SP0 \\
+Evaluation budgets & all equal \\
+Serial = parallel & bit-identical final values in every run (gfo-py = gfo-py-par, gfo-cpp = gfo-cpp-par) \\
+\bottomrule
+\end{tabular}
+\end{table}

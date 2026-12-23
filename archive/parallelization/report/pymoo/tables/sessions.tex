@@ -1,0 +1,15 @@
+\begin{table}[H]
+\centering\small
+\caption{Time today divided by time in the earlier study, geometric mean over the light problems. Above 1: slower today. Earlier: Windows on mains power. Today: Linux in WSL, mostly on battery.}
+\begin{tabular}{lrrr}
+\toprule
+setup & $d = 2$ & $d = 10$ & $d = 30$ \\
+\midrule
+pymoo & 1.18 & 0.92 & 0.91 \\
+A, Python & 0.90 & 0.81 & 0.97 \\
+A, C++ objective & 0.41 & 0.71 & 0.92 \\
+A, Python, threads & 0.40 & 0.44 & 0.87 \\
+A, C++, threads & 0.21 & 0.21 & 0.55 \\
+\bottomrule
+\end{tabular}
+\end{table}

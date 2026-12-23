@@ -1,0 +1,15 @@
+{
+  "dims": "[2, 10, 30, 50]",
+  "point_dims": "[2, 10]",
+  "iterations": "1000",
+  "runs": "10",
+  "python_runs": "10",
+  "point_runs": "3",
+  "output": "/mnt/d/Projects/Placement/Codes/dev/gradfreeoptimizers/benchmark/pygmo/results",
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "python": "3.10.12",
+  "pygmo": "2.19.5",
+  "gfo": "0.1.0",
+  "numpy": "1.26.4",
+  "threads": 16
+}

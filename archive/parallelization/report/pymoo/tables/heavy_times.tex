@@ -1,0 +1,14 @@
+\begin{table}[H]
+\centering\small
+\caption{CurveFit: wall time per run in seconds, median of 5 runs. Pool: 8 processes, the same groups as C.\label{tab:heavy-times}}
+\begin{tabular}{rrrrrrrr}
+\toprule
+ &  &  & pymoo, & A, & A, Python, & C, & C, 8 workers, \\
+$d$ & particles & pymoo & pool & Python & threads & 8 workers & 1 group \\
+\midrule
+2 & 20 & 1.16 & 5.52 & 0.10 & 0.19 & 0.17 & 0.12 \\
+10 & 100 & 8.97 & 9.49 & 4.84 & 9.55 & 0.82 & 0.69 \\
+30 & 300 & 46.0 & 17.9 & 32.2 & 37.7 & 2.93 & 3.13 \\
+\bottomrule
+\end{tabular}
+\end{table}

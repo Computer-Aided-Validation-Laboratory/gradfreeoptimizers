@@ -1,0 +1,46 @@
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Wall time per run outside the Python objective in seconds (median), pymoo and gfo-py evaluating the same objective.}
+\label{tab:overhead}
+\begin{tabular}{llrrr}
+\toprule
+Problem & $d$ & pymoo (s) & gfo-py (s) & Ratio \\
+\midrule
+Sphere & 2 & 0.855 & 0.00452 & 189.2 \\
+ & 10 & 3.85 & 0.00949 & 405.5 \\
+ & 30 & 18 & 0.0666 & 270.7 \\
+ & 50 & 43.1 & 0.171 & 251.8 \\
+\midrule
+Ellipsoid & 2 & 0.874 & 0.00443 & 197.4 \\
+ & 10 & 4.79 & 0.0135 & 354.5 \\
+ & 30 & 15.2 & 0.0525 & 289.4 \\
+ & 50 & 43.6 & 0.168 & 258.6 \\
+\midrule
+Rosenbrock & 2 & 0.848 & 0.00464 & 182.5 \\
+ & 10 & 4.79 & 0.0153 & 313.7 \\
+ & 30 & 15.1 & 0.0538 & 280.5 \\
+ & 50 & 44.9 & 0.177 & 254.3 \\
+\midrule
+Rastrigin & 2 & 0.882 & 0.00454 & 194.3 \\
+ & 10 & 3.93 & 0.0112 & 352.1 \\
+ & 30 & 14.5 & 0.0512 & 282.6 \\
+ & 50 & 34.7 & 0.154 & 225.7 \\
+\midrule
+Ackley & 2 & 0.86 & 0.00463 & 185.7 \\
+ & 10 & 4.38 & 0.0137 & 319.6 \\
+ & 30 & 13.1 & 0.0483 & 270.7 \\
+ & 50 & 43.5 & 0.173 & 250.8 \\
+\midrule
+Griewank & 2 & 0.878 & 0.00468 & 187.7 \\
+ & 10 & 4.62 & 0.0136 & 340.4 \\
+ & 30 & 12.7 & 0.0473 & 267.9 \\
+ & 50 & 42.5 & 0.17 & 250.9 \\
+\midrule
+Schwefel & 2 & 0.975 & 0.00503 & 194.0 \\
+ & 10 & 3.87 & 0.011 & 351.3 \\
+ & 30 & 15.3 & 0.0583 & 263.4 \\
+ & 50 & 43.2 & 0.185 & 233.7 \\
+\bottomrule
+\end{tabular}
+\end{table}

@@ -1,0 +1,14 @@
+{
+  "backends": "['limit', 'gfo-serial', 'gfo-pool-tuned', 'gfo-serial@B_shared_workers', 'gfo-workers@B_shared_workers', 'pygmo-serial', 'pygmo-mp', 'pygmo-mp-tuned']",
+  "workers": "[1, 2, 4, 8]",
+  "particles": "[100]",
+  "dims": "10",
+  "levels": "[0, 250, 600, 1200, 2500, 25000, 250000]",
+  "passes": "4",
+  "repeats": "2",
+  "rest": "0.3",
+  "output": "/mnt/d/Projects/Placement/Codes/dev/gradfreeoptimizers/parallelization_improvement/results/step2_version_B",
+  "live": "/mnt/d/Projects/Placement/Codes/dev/gradfreeoptimizers/parallelization_improvement/LIVE_RESULTS.md",
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "python": "3.10.12"
+}

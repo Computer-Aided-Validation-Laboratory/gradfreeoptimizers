@@ -1,0 +1,17 @@
+\begin{table}[H]
+\centering\small
+\caption{Speedup of C by number of workers, 4 groups per worker. Same session as the group sizes.}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+ &  & \multicolumn{4}{c}{over A, by workers} & \multicolumn{4}{c}{over C with 1 worker} \\
+function & particles & 1 & 2 & 4 & 8 & 1 & 2 & 4 & 8 \\
+\midrule
+light & 100 & 0.61 & 0.64 & 0.63 & 0.58 & 1.00 & 1.04 & 1.02 & 0.94 \\
+light & 1000 & 1.02 & 1.45 & 2.35 & 2.25 & 1.00 & 1.42 & 2.31 & 2.21 \\
+light & 5000 & 1.37 & 2.35 & 4.32 & 5.29 & 1.00 & 1.72 & 3.16 & 3.87 \\
+heavier & 100 & 1.22 & 1.88 & 3.27 & 4.44 & 1.00 & 1.54 & 2.68 & 3.63 \\
+heavier & 1000 & 2.44 & 4.01 & 8.57 & 13.3 & 1.00 & 1.64 & 3.51 & 5.46 \\
+heavier & 5000 & 2.42 & 3.90 & 6.66 & 8.82 & 1.00 & 1.61 & 2.75 & 3.64 \\
+\bottomrule
+\end{tabular}
+\end{table}

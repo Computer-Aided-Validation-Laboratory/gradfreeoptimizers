@@ -1,0 +1,14 @@
+\begin{table}[H]
+\centering\small
+\caption{Speedup over pymoo (how many times faster), geometric mean over the seven light problems. Median time of each, same session. Last column: A from the earlier study, against pymoo of that study.}
+\begin{tabular}{rrrrrrrrr}
+\toprule
+ &  & A, & A, & A, Python, & A, C++, & C, & C, 8 workers, & A, earlier \\
+$d$ & particles & Python & C++ & threads & threads & 8 workers & 1 group & study \\
+\midrule
+2 & 20 & 93.4 & 766 & 30.6 & 77.0 & 15.5 & 28.0 & 70.8 \\
+10 & 100 & 162 & 387 & 66.1 & 184 & 45.3 & 91.4 & 141 \\
+30 & 300 & 126 & 172 & 80.8 & 238 & 142 & 243 & 133 \\
+\bottomrule
+\end{tabular}
+\end{table}

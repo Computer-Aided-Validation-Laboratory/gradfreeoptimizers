@@ -1,0 +1,18 @@
+\begin{table}[H]
+\centering\small
+\caption{Speedup of B (how many times faster). pygmo's pool: the better of two chunk sizes. Fastest setting: the fastest of one thread and all pool sizes, against B's fastest number of workers.}
+\begin{tabular}{lr*{4}{w{r}{1.3cm}}rr}
+\toprule
+ & over A, & \multicolumn{4}{c}{over pygmo's pool, same number of workers} & over pygmo's & limit / B, \\
+evaluation & 8 workers & 1 & 2 & 4 & 8 & fastest setting & 8 workers \\
+\midrule
+0.8 \textmu s & 3.31 & 34.4 & 63.5 & 73.3 & 92.4 & 6.99 & 0.75 \\
+7.4 \textmu s & 4.97 & 5.90 & 6.65 & 11.4 & 21.5 & 5.52 & 1.00 \\
+19 \textmu s & 3.93 & 2.99 & 3.03 & 4.20 & 5.82 & 4.13 & 0.94 \\
+38 \textmu s & 4.02 & 1.78 & 2.41 & 2.58 & 3.98 & 3.98 & 1.11 \\
+79 \textmu s & 3.85 & 1.40 & 1.72 & 2.02 & 2.30 & 2.30 & 1.12 \\
+793 \textmu s & 5.12 & 1.13 & 1.11 & 1.13 & 1.19 & 1.19 & 1.19 \\
+7.6 ms & 3.86 & 0.99 & 0.99 & 1.08 & 1.04 & 1.04 & 1.03 \\
+\bottomrule
+\end{tabular}
+\end{table}

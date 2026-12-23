@@ -1,0 +1,109 @@
+=== started Tue Dec 22 07:02:47 IST 2026
+------------------------------------------------------------------------------------------------------------------------
+BENCHMARK, group vectorized: gfo-py, gfo-py-threads, gfo-py-workers, gfo-py-workers-g1
+Iterations = 1000 | runs = 10 (CurveFit 5) | d = [50, 100, 200] | cores of parallel setups = 8 | problems shifted
+------------------------------------------------------------------------------------------------------------------------
+Checking that the versions of every problem agree...
+  Sphere      largest relative difference = 4.3e-16 | known minimum ok | bounds ok | ok
+  Rastrigin   largest relative difference = 4.4e-16 | known minimum ok | bounds ok | ok
+  Ackley      largest relative difference = 2.4e-15 | known minimum ok | bounds ok | ok
+Warming up every setup...
+
+--- Sphere, d = 50, n = 500, budget = 500000 ---
+  gfo-py            | success = 10/10 | median error =  3.03e-22 | median time =    0.157s | speedup over pymoo x    nan
+  gfo-py-threads    | success = 10/10 | median error =  3.03e-22 | median time =    0.086s | speedup over pymoo x    nan
+  gfo-py-workers    | success = 10/10 | median error =  3.03e-22 | median time =    0.068s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success = 10/10 | median error =  3.03e-22 | median time =    0.051s | speedup over pymoo x    nan
+
+--- Rastrigin, d = 50, n = 500, budget = 500000 ---
+  gfo-py            | success =  0/10 | median error =  1.08e+02 | median time =    0.387s | speedup over pymoo x    nan
+  gfo-py-threads    | success =  0/10 | median error =  1.08e+02 | median time =    0.370s | speedup over pymoo x    nan
+  gfo-py-workers    | success =  0/10 | median error =  1.08e+02 | median time =    0.149s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success =  0/10 | median error =  1.08e+02 | median time =    0.114s | speedup over pymoo x    nan
+
+--- Ackley, d = 50, n = 500, budget = 500000 ---
+  gfo-py            | success =  9/10 | median error =  3.05e-10 | median time =    0.401s | speedup over pymoo x    nan
+  gfo-py-threads    | success =  9/10 | median error =  3.05e-10 | median time =    0.368s | speedup over pymoo x    nan
+  gfo-py-workers    | success =  9/10 | median error =  3.05e-10 | median time =    0.196s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success =  9/10 | median error =  3.05e-10 | median time =    0.132s | speedup over pymoo x    nan
+
+--- Sphere, d = 100, n = 1000, budget = 1000000 ---
+  gfo-py            | success = 10/10 | median error =  8.66e-11 | median time =    0.612s | speedup over pymoo x    nan
+  gfo-py-threads    | success = 10/10 | median error =  8.66e-11 | median time =    0.324s | speedup over pymoo x    nan
+  gfo-py-workers    | success = 10/10 | median error =  8.66e-11 | median time =    0.170s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success = 10/10 | median error =  8.66e-11 | median time =    0.169s | speedup over pymoo x    nan
+
+--- Rastrigin, d = 100, n = 1000, budget = 1000000 ---
+  gfo-py            | success =  0/10 | median error =  3.11e+02 | median time =    1.593s | speedup over pymoo x    nan
+  gfo-py-threads    | success =  0/10 | median error =  3.11e+02 | median time =    1.595s | speedup over pymoo x    nan
+  gfo-py-workers    | success =  0/10 | median error =  3.11e+02 | median time =    0.433s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success =  0/10 | median error =  3.11e+02 | median time =    0.440s | speedup over pymoo x    nan
+
+--- Ackley, d = 100, n = 1000, budget = 1000000 ---
+  gfo-py            | success =  0/10 | median error =  1.29e+00 | median time =    1.814s | speedup over pymoo x    nan
+  gfo-py-threads    | success =  0/10 | median error =  1.29e+00 | median time =    2.156s | speedup over pymoo x    nan
+  gfo-py-workers    | success =  0/10 | median error =  1.29e+00 | median time =    0.712s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success =  0/10 | median error =  1.29e+00 | median time =    0.744s | speedup over pymoo x    nan
+
+--- Sphere, d = 200, n = 2000, budget = 2000000 ---
+  gfo-py            | success =  0/10 | median error =  6.25e-03 | median time =    2.982s | speedup over pymoo x    nan
+  gfo-py-threads    | success =  0/10 | median error =  6.25e-03 | median time =    2.175s | speedup over pymoo x    nan
+  gfo-py-workers    | success =  0/10 | median error =  6.25e-03 | median time =    0.930s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success =  0/10 | median error =  6.25e-03 | median time =    1.253s | speedup over pymoo x    nan
+
+--- Rastrigin, d = 200, n = 2000, budget = 2000000 ---
+  gfo-py            | success =  0/10 | median error =  6.99e+02 | median time =    9.648s | speedup over pymoo x    nan
+  gfo-py-threads    | success =  0/10 | median error =  6.99e+02 | median time =   12.154s | speedup over pymoo x    nan
+  gfo-py-workers    | success =  0/10 | median error =  6.99e+02 | median time =    3.548s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success =  0/10 | median error =  6.99e+02 | median time =    4.222s | speedup over pymoo x    nan
+
+--- Ackley, d = 200, n = 2000, budget = 2000000 ---
+  gfo-py            | success =  0/10 | median error =  3.68e+00 | median time =    9.453s | speedup over pymoo x    nan
+  gfo-py-threads    | success =  0/10 | median error =  3.68e+00 | median time =   10.105s | speedup over pymoo x    nan
+  gfo-py-workers    | success =  0/10 | median error =  3.68e+00 | median time =    3.092s | speedup over pymoo x    nan
+  gfo-py-workers-g1 | success =  0/10 | median error =  3.68e+00 | median time =    4.219s | speedup over pymoo x    nan
+------------------------------------------------------------------------------------------------------------------------
+FINISHED in 826.8 s | budgets: all equal | saved in /mnt/d/Projects/Placement/Codes/dev/gradfreeoptimizers/parallelization_improvement/results/step8_stage3_baseline
+=== summary
+
+Group vectorized: geometric mean speedup over pymoo
+  d =  50 | gfo-py xnan | gfo-py-threads xnan | gfo-py-workers xnan | gfo-py-workers-g1 xnan
+  d = 100 | gfo-py xnan | gfo-py-threads xnan | gfo-py-workers xnan | gfo-py-workers-g1 xnan
+  d = 200 | gfo-py xnan | gfo-py-threads xnan | gfo-py-workers xnan | gfo-py-workers-g1 xnan
+Traceback (most recent call last):
+  File "/home/pizzaman/parallelization_improvement/versions/D/benchmarks/analyze_results.py", line 100, in <module>
+    sys.exit(main())
+  File "/home/pizzaman/parallelization_improvement/versions/D/benchmarks/analyze_results.py", line 89, in main
+    fig.savefig(args.output / f"speedup_{group}.png", dpi=PLOT_DPI)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/figure.py", line 3497, in savefig
+    self.canvas.print_figure(fname, **kwargs)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/backend_bases.py", line 2157, in print_figure
+    self.figure.draw(renderer)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/artist.py", line 94, in draw_wrapper
+    result = draw(artist, renderer, *args, **kwargs)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/figure.py", line 3264, in draw
+    mimage._draw_list_compositing_images(
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/axes/_base.py", line 3226, in draw
+    mimage._draw_list_compositing_images(
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/image.py", line 134, in _draw_list_compositing_images
+    a.draw(renderer)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/artist.py", line 71, in draw_wrapper
+    return draw(artist, renderer)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/axis.py", line 1404, in draw
+    ticks_to_draw = self._update_ticks()
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/axis.py", line 1288, in _update_ticks
+    minor_locs = self.get_minorticklocs()
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/axis.py", line 1530, in get_minorticklocs
+    minor_locs = np.asarray(self.minor.locator())
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/ticker.py", line 2401, in __call__
+    return self.tick_values(vmin, vmax)
+  File "/home/pizzaman/gfo_pygmo_bench/env/lib/python3.10/site-packages/matplotlib/ticker.py", line 2418, in tick_values
+    raise ValueError(
+ValueError: Data has no positive values, and therefore cannot be log-scaled.
+=== finished Tue Dec 22 07:16:34 IST 2026

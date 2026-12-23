@@ -1,0 +1,17 @@
+\begin{table}[H]
+\centering\small
+\caption{PSO time next to the full run. PSO share: time per iteration with the empty function divided by the time with the real one. Fastest: over the fastest pygmo setting, as in Table~\ref{tab:c-speedups}.}
+\begin{tabular}{lrrrrrrr}
+\toprule
+ &  & \multicolumn{2}{c}{PSO only, C over pygmo} & \multicolumn{2}{c}{full run, C over pygmo} & \multicolumn{2}{c}{PSO share of the run} \\
+function & particles & 1 thread & fastest & 1 thread & fastest & C & pygmo, 1 thread \\
+\midrule
+light & 100 & 14.0 & 14.0 & 2.75 & 2.75 & 15.9\,\% & 81.1\,\% \\
+light & 1000 & 27.4 & 27.4 & 8.99 & 8.99 & 19.0\,\% & 57.9\,\% \\
+light & 5000 & 24.7 & 24.7 & 12.9 & 12.9 & 29.7\,\% & 56.8\,\% \\
+heavier & 100 & 14.0 & 14.0 & 3.79 & 3.52 & 1.4\,\% & 5.1\,\% \\
+heavier & 1000 & 27.4 & 27.4 & 16.9 & 1.73 & 0.6\,\% & 0.9\,\% \\
+heavier & 5000 & 24.7 & 24.7 & 8.90 & 1.36 & 0.3\,\% & 0.7\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}

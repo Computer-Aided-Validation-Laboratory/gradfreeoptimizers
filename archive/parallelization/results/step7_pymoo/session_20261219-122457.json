@@ -1,0 +1,61 @@
+{
+  "config": {
+    "iterations": 1000,
+    "runs": 10,
+    "tol": 0.0001,
+    "dims": [
+      2,
+      10,
+      30,
+      50
+    ],
+    "problems": [
+      "Sphere",
+      "Ellipsoid",
+      "Rosenbrock",
+      "Rastrigin",
+      "Ackley",
+      "Griewank",
+      "Schwefel",
+      "CurveFit"
+    ],
+    "backends": [
+      "pymoo",
+      "gfo-py",
+      "gfo-cpp",
+      "gfo-py-par",
+      "gfo-cpp-par",
+      "gfo-py-workers",
+      "gfo-py-workers-g1",
+      "pymoo-pool"
+    ],
+    "mode": "vectorized",
+    "threads": null,
+    "inertia": 0.729,
+    "acceleration1": 1.49445,
+    "acceleration2": 1.49445,
+    "max_velocity_rate": 0.15,
+    "seed_base": 1000,
+    "pymoo_lhs": false,
+    "time_objective": true,
+    "workers": 8,
+    "heavy_runs": 5,
+    "pool_groups_per_process": 4
+  },
+  "environment": {
+    "date": "2026-12-19T12:24:55",
+    "python": "3.10.12",
+    "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+    "processor": "x86_64",
+    "numpy": "1.26.4",
+    "pymoo": "0.6.2",
+    "gfo": "0.1.0",
+    "gfo_openmp": true,
+    "gfo_max_threads": 16,
+    "gfo_parallel_threads": 16
+  },
+  "power": {
+    "on_mains": null,
+    "battery_percent": null
+  }
+}

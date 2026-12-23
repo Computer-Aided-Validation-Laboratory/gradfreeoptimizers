@@ -1,0 +1,227 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{amsmath}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\graphicspath{{figures/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+
+\title{Parallel Python objectives in gfo's particle swarm optimizer:\\benchmark against pygmo}
+\date{16 December 2026}
+
+\begin{document}
+\maketitle
+
+% Tables: tables/*.tex. Figures: figures/*. Both are made by make_report.py from ../results.
+
+\section{Setup}
+
+\begin{tabular}{@{}lp{12.6cm}@{}}
+Machine & laptop, Intel i7-11800H (8 cores, 16 threads), mains power\\
+System & Ubuntu 22.04 in WSL 2, Python 3.10, NumPy 1.26, g++ 11.4\\
+pygmo & 2.19.5 (PyPI wheel)\\
+PSO, both libraries & global best, inertia 0.729, accelerations 1.49445, velocity clamp 0.15. In pygmo: \texttt{variant=1}, \texttt{neighb\_type=1}, \texttt{pso\_gen} (synchronous, like gfo)\\
+Budget & particles $\times$ iterations evaluations in both libraries\\
+\end{tabular}
+
+Setups take turns, their order rotates, and there is a rest before every run. Process pools and workers are running before the clock starts. All times are wall times. ``Speedup of X over Y'' is the median time of Y divided by the median time of X.
+
+\textbf{Versions of gfo}
+
+\begin{tabular}{@{}lp{15cm}@{}}
+A & the reviewed source at the start. One thread evaluates the Python objective.\\
+B & worker processes on one swarm in shared memory. Each takes the next free particle, moves it, evaluates it and updates its personal best. The last one to finish updates the global best.\\
+C & like B, but a worker takes a group of particles and calls a vectorized objective once per group. By default, the swarm is split into 4 groups per worker. Workers keep freed memory for their next call, each remembers the best of its own particles, and the global best has its own cache lines.\\
+\end{tabular}
+
+\textbf{Objectives}: four functions, all with $d = 10$ on the domain $[-2, 3]^{10}$, described in Section~\ref{sec:problems}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\linewidth]{how_it_works.pdf}
+\caption{One iteration with one point per call: version A, pygmo's process pool, and version B. Illustration.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\linewidth]{version_c.pdf}
+\caption{One iteration with a vectorized objective: versions A, B and C. Illustration.}
+\end{figure}
+
+\section{Problems and why they were chosen}
+\label{sec:problems}
+
+A parallel optimizer spends its time on two things: evaluating the objective, and its own work (moving particles, drawing random numbers, updating bests, calling Python, sending data or waiting for other processes). How much running in parallel can gain depends on how these two compare, and on how the objective is called: one point per call, or many points in one vectorized call. The four functions span these cases. They are not chosen to be hard to optimize: every one of them gives exactly the same run in every setup, so only time is compared.
+
+\textbf{One point per call: a bowl with adjustable cost} (Section~\ref{sec:one-point}).
+\[
+f(x) = \sum_{i=1}^{d} (x_i - 0.5)^2,
+\]
+computed in plain Python, one point per call. After that, the function runs $L$ rounds of $y \leftarrow 0.999\,y + 0.001$, which do not change the returned value. $L$ sets the cost of one evaluation, from 0.8\,\textmu s to 7.6\,ms. Why: with one point per call, the gain from parallel workers depends on how the cost of one evaluation compares with the fixed cost per evaluation of the optimizer and of the communication. One function with an adjustable cost sweeps that ratio while everything else stays the same: every cost visits the same points. The rounds are real arithmetic, not a sleep, so running more processes than cores costs time as it would with a real objective.
+
+\textbf{Light function: Rastrigin, vectorized} (Section~\ref{sec:vectorized}).
+\[
+f(x) = \sum_{i=1}^{d} \left(x_i^2 - 10\cos(2\pi x_i) + 10\right),
+\]
+evaluated for all points of a call with a few NumPy operations. A standard test function of global optimization. Why: one point costs less than the fixed cost of a call (the Python call and NumPy starting each operation, a few \textmu s). This is the hardest case for splitting the swarm into groups, because every group adds a call.
+
+\textbf{Heavier function: fitting a sum of exponentials, vectorized} (Section~\ref{sec:vectorized}).
+\[
+f(a, b) = \frac{1}{1000} \sum_{j=1}^{1000} \left( \sum_{k=1}^{5} a_k e^{-b_k t_j} - y_j \right)^2, \qquad t_j \text{ evenly spaced in } [0, 1],
+\]
+with $x = (a_1, \dots, a_5, b_1, \dots, b_5)$ and data $y_j$ generated from $x^\ast = $ 10 evenly spaced values in $[-1, 2]$, so the minimum is $f(x^\ast) = 0$. A least-squares fit of a model to measured data, a common use of gradient-free optimizers in engineering. Why: one point costs far more than the fixed cost of a call, so evaluating dominates, as for most real objectives. Each call also creates temporary arrays of 8\,KB per point (1000 numbers), which brings in the cost of requesting and returning memory (Section~\ref{sec:memory}).
+
+\textbf{Empty function} (Section~\ref{sec:own-time}).
+\[
+f(x) = x_1.
+\]
+Evaluating it costs almost nothing. Why: the time of a run with it is the optimizer's own time, including calling Python and sending data or waiting for other processes.
+
+\input{tables/problem_costs.tex}
+
+\section{Correctness}
+
+\begin{tabular}{@{}L{11cm}L{5.2cm}@{}}
+\toprule
+Check & Result\\
+\midrule
+B against A, one point per call: 36 runs (4 problem sizes, 3 seeds, 3 settings), each without workers and with 1, 3 and 8 & identical, bit for bit\\
+C against A: the same 36 runs, one point per call and vectorized, in 15 combinations of workers (none, 1, 3, 8) and groups per worker (1, 2, 4) & identical, bit for bit\\
+Worker tests: uneven cost, ties, objectives that change their input, raise, return wrong types or kill their process & B: 29 passed. C: 93 passed\\
+Existing test suite on B and on C, without the pymoo comparison & 475 passed, 1 expected failure\\
+Time of B without workers against A, 14 processes each & ratio 1.00 (C++), 1.03 (NumPy), 1.01 (one point per call)\\
+\bottomrule
+\end{tabular}
+
+With a vectorized objective, results are identical if a point's value does not depend on the other points in the call.
+
+\section{One point per call: version B}
+\label{sec:one-point}
+
+The \emph{limit} is the same number of evaluations split evenly over the workers, without PSO and without communication. It is a measurement with its own noise, and its split is fixed, so B can be faster.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{b_cost.pdf}
+\caption{Version B against the cost of one evaluation. 100 particles, medians of 8 runs.}
+\end{figure}
+
+\input{tables/b_times.tex}
+\input{tables/b_speedups.tex}
+\input{tables/b_scaling.tex}
+
+\section{Vectorized objectives: version C}
+\label{sec:vectorized}
+
+pygmo has two ways to use a vectorized objective:
+
+\begin{tabular}{@{}lp{12.2cm}@{}}
+pygmo vectorized & one call for the whole swarm, on one thread (\texttt{batch\_fitness} with \texttt{member\_bfe})\\
+hand-built pool & code a user can write: \texttt{batch\_fitness} splits the points into groups and sends them to a process pool. Run with 4 groups and with 1 group per process\\
+\end{tabular}
+
+The hand-built pool was also run with version C's memory setting in its processes. Its times then differed by less than the spread between runs, and are not shown.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\linewidth]{c_particles.pdf}
+\caption{Speedup of version C with 8 workers against the number of particles. Medians of 6 runs. Hand-built pool: its smallest speedup in Table~\ref{tab:c-speedups}.}
+\end{figure}
+
+\input{tables/c_times.tex}
+\input{tables/c_speedups.tex}
+
+\subsection{The optimizer's own time}
+\label{sec:own-time}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{pso_only.pdf}
+\caption{Time per iteration with the empty function. Medians of 6 runs.}
+\end{figure}
+
+\input{tables/pso_only.tex}
+\input{tables/pso_share.tex}
+
+\subsection{Number of workers}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{c_scaling.pdf}
+\caption{Version C: speedup over its own run with 1 worker, 4 groups per worker.}
+\end{figure}
+
+\input{tables/c_scaling.tex}
+
+\subsection{Group sizes}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{c_groups.pdf}
+\caption{Version C with 8 workers: speedup over A against the particles per call. From left to right: 16, 8, 4, 2 and 1 groups per worker.}
+\end{figure}
+
+\input{tables/c_groups.tex}
+
+\section{How parallel a run is}
+
+Every process logs when it runs the objective. Workers of B and C also log when they move particles, update bests and wait. In the other setups, the main program counts as one busy core whenever no process runs the objective, because it then moves particles or sends data.
+
+\begin{tabular}{@{}lp{13cm}@{}}
+cores busy & average number of cores working at the same time\\
+parallel share & share of the wall time with at least 2 cores working\\
+serial share & the rest of the wall time\\
+Amdahl, 8 cores & speedup that Amdahl's law allows on 8 cores: $1 / (s + (1 - s)/8)$, with $s$ the serial share of all the work\\
+page faults & memory pages a process had to request from the system during calls, per evaluated point\\
+\end{tabular}
+
+\input{tables/utilization.tex}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{timelines.pdf}
+\caption{Two iterations from the middle of the logged runs. Heavier function, 1000 particles, same time scale.}
+\end{figure}
+
+\section{Memory}
+\label{sec:memory}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{memory.pdf}
+\caption{Heavier function without any optimizer: time per point against the points per call. Each temporary array takes 8\,KB per point. Medians of 5 passes.}
+\end{figure}
+
+\section{Limits of the data}
+
+\begin{itemize}
+\item One laptop, warm from hours of load. Its clock drops under load, and some setups differ by more than a factor of 2 between their fastest and slowest run. Speedups compare setups that took turns in the same session.
+\item 8 runs per setup for one point per call, 6 for vectorized objectives, 1 for the parallel shares.
+\item $d = 10$, 100 to 5000 particles, at most 8 workers.
+\item Linux only. The memory setting has no effect on Windows.
+\item Not compared: variants and topologies, libraries that run on graphics cards, other PSO packages, pygmo's default settings.
+\end{itemize}
+
+\clearpage
+\section{gfo and pygmo side by side}
+
+Standard PSO only, with the same update rule, topology and budget.
+
+\input{tables/side_speed.tex}
+\input{tables/side_rest.tex}
+\input{tables/cpp.tex}
+
+The C++ row for 5 to 390\,\textmu s (Lennard-Jones with pagmo's formula in both libraries, 9 runs) and the comparison over 200 seeds are from 15 December, entered by hand from the output of those runs.
+
+\end{document}

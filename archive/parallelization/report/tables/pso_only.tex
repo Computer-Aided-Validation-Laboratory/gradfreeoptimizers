@@ -1,0 +1,14 @@
+\begin{table}[H]
+\centering\small
+\caption{PSO time only: \textmu s per iteration with the empty function, median of 6 runs. Includes calling Python, and sending data or waiting for other processes. Last two columns: speedup over pygmo on one thread, its fastest setting here.}
+\begin{tabular}{rrrrrrrr}
+\toprule
+ & A, & C, 8 workers, & C, 8 workers, & pygmo, & own pool, & A over & C over \\
+particles & 1 thread & 4 groups & 1 group & 1 thread & 1 group & pygmo & pygmo \\
+\midrule
+100 & 6.92 & 5.50 (4.78--8.11) & 3.38 & 77.1 & 1633 & 11.1 & \textbf{14.0} \\
+1000 & 57.9 & 14.7 (14.2--18.6) & 14.5 & 404 & 2212 & 6.98 & \textbf{27.4} \\
+5000 & 299 & 61.1 (52.9--67.2) & 67.2 & 1509 & 3958 & 5.05 & \textbf{24.7} \\
+\bottomrule
+\end{tabular}
+\end{table}

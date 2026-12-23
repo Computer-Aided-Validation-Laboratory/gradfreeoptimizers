@@ -1,0 +1,30 @@
+[
+  {
+    "threads_per_worker": 1,
+    "worker_processes": 8,
+    "main_mb": 35.96875,
+    "workers_mb": 292.55859375,
+    "total_mb": 328.52734375
+  },
+  {
+    "threads_per_worker": 2,
+    "worker_processes": 4,
+    "main_mb": 35.96875,
+    "workers_mb": 150.5703125,
+    "total_mb": 186.5390625
+  },
+  {
+    "threads_per_worker": 4,
+    "worker_processes": 2,
+    "main_mb": 35.96875,
+    "workers_mb": 78.46875,
+    "total_mb": 114.4375
+  },
+  {
+    "threads_per_worker": 8,
+    "worker_processes": 0,
+    "main_mb": 37.16015625,
+    "workers_mb": 0,
+    "total_mb": 37.16015625
+  }
+]

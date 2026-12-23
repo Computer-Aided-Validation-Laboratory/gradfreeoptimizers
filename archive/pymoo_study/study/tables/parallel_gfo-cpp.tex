@@ -1,0 +1,21 @@
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Median wall time of gfo-cpp / median wall time of gfo-cpp-par (values above 1: parallel faster).}
+\label{tab:parallel_gfo-cpp}
+\begin{tabular}{lrrrr}
+\toprule
+Problem & $d=2$ & $d=10$ & $d=30$ & $d=50$ \\
+\midrule
+Sphere & 0.05 & 0.12 & 0.55 & 0.99 \\
+Ellipsoid & 0.05 & 0.10 & 0.53 & 1.29 \\
+Rosenbrock & 0.05 & 0.11 & 0.53 & 1.06 \\
+Rastrigin & 0.05 & 0.17 & 0.99 & 1.83 \\
+Ackley & 0.06 & 0.14 & 0.90 & 1.72 \\
+Griewank & 0.06 & 0.19 & 1.42 & 2.02 \\
+Schwefel & 0.04 & 0.20 & 1.43 & 2.18 \\
+\midrule
+Geometric mean & 0.05 & 0.14 & 0.83 & 1.52 \\
+\bottomrule
+\end{tabular}
+\end{table}

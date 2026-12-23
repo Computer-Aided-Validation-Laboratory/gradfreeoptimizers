@@ -1,0 +1,94 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small}
+\graphicspath{{figures/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+
+\title{gfo against pymoo with parallel workers:\\version C next to the earlier study (version A)}
+\date{19 December 2026}
+
+\begin{document}
+\maketitle
+
+% Tables: tables/*.tex. Figures: figures/*. Both are made by make_pymoo_report.py.
+
+\section{Setup}
+
+The settings of the earlier study: particles $n = \max(20, 10d)$, 1000 iterations, 10 runs per problem (5 for CurveFit), seeds 1000 to 1009 for every setup, success tolerance $10^{-4}$, vectorized objectives, inertia 0.729, accelerations 1.49445, velocity clamp 0.15, pymoo with uniform random initial positions, \texttt{adaptive=False} and \texttt{pertube\_best=False}. Setups take turns within each problem and their order rotates. Speedups divide median times of the same session.
+
+\begin{tabular}{@{}lp{12.6cm}@{}}
+Today & Linux (Ubuntu 22.04 in WSL 2) on the laptop of the earlier study, Python 3.10, NumPy 1.26, pymoo 0.6.2, gfo version C\\
+Earlier study & 4 to 15 December, Windows 11 on mains power, Python 3.12, NumPy 2.5, pymoo 0.6.2, gfo version A\\
+\end{tabular}
+
+\textbf{Setups}
+
+\begin{tabular}{@{}lp{12.6cm}@{}}
+pymoo & pymoo's PSO, the whole swarm in one call, one thread\\
+pymoo, pool & CurveFit only: pymoo, with the call split into groups for a pool of 8 processes, the same groups as C\\
+A, Python & gfo without workers, the whole swarm in one call to the Python objective\\
+A, C++ objective & gfo with the C++ version of the problem\\
+A, threads & the same, the particle update on 16 threads (OpenMP)\\
+C, 8 workers & 8 worker processes, 4 groups per worker (the default)\\
+C, 8 workers, 1 group & the same with 1 group per worker\\
+\end{tabular}
+
+Version C without workers is version A, bit for bit. A's setups were run with version C's code.
+
+\textbf{Problems}: the seven light problems of the earlier study, and CurveFit: $d/2$ exponentials fitted to 1000 data points, minimum 0. It has no C++ version.
+
+\input{tables/power.tex}
+
+\section{Same results}
+
+\input{tables/identical.tex}
+\input{tables/success.tex}
+
+\section{Light problems}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{light_speedup.pdf}
+\caption{Speedup over pymoo against the dimension.}
+\end{figure}
+
+\input{tables/light_speedup.tex}
+\input{tables/light_c_over_a.tex}
+
+\section{The heavier problem: CurveFit}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{heavy_times.pdf}
+\caption{CurveFit: wall time per run. Medians of 5 runs.}
+\end{figure}
+
+\input{tables/heavy_times.tex}
+\input{tables/heavy_speedup.tex}
+
+\section{Today against the earlier study}
+
+\input{tables/sessions.tex}
+
+\section{Limits of the data}
+
+\begin{itemize}
+\item One laptop. Today's run was mostly on battery, the earlier study on mains power, and the platforms differ, so times are only compared within a session.
+\item The run was stopped early. $d = 50$ is left out: only Sphere and Ellipsoid finished there, and CurveFit did not.
+\item 10 runs per light problem, 5 for CurveFit. At most 8 workers.
+\item The light problems take 4 to 320\,\textmu s per call of the whole swarm, so most of a run is the optimizer and the calls themselves.
+\item Not compared: pymoo with a pool on the light problems (sending the points takes longer than evaluating them), one point per call, other libraries.
+\end{itemize}
+
+\end{document}

@@ -1,0 +1,17 @@
+\begin{table}[H]
+\centering\small
+\caption{Speedup of C with 8 workers (how many times faster). Below 1: C is slower. Own pool: pygmo with a hand-built pool. Each number compares with C measured in the same session. $^*$Second session. Fastest pygmo: the smallest of the four pygmo columns.\label{tab:c-speedups}}
+\begin{tabular}{lrrrrrrr}
+\toprule
+ &  & over A, & over pygmo, & own pool, & own pool, & own pool, & fastest \\
+function & particles & 1 thread & 1 thread & 4 groups & 4 groups$^*$ & 1 group$^*$ & pygmo \\
+\midrule
+light & 100 & 0.58 & 2.75 & 149 & 150 & 41.9 & \textbf{2.75} \\
+light & 1000 & 2.02 & 8.99 & 84.3 & 77.1 & 25.6 & \textbf{8.99} \\
+light & 5000 & 4.77 & 12.9 & 37.6 & 45.3 & 22.0 & \textbf{12.9} \\
+heavier & 100 & 4.13 & 3.79 & 14.6 & 12.5 & 3.52 & \textbf{3.52} \\
+heavier & 1000 & 12.6 & 16.9 & 2.22 & 1.73 & 1.81 & \textbf{1.73} \\
+heavier & 5000 & 8.26 & 8.90 & 1.36 & 1.42 & 4.30 & \textbf{1.36} \\
+\bottomrule
+\end{tabular}
+\end{table}

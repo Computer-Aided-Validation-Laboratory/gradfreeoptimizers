@@ -1,0 +1,17 @@
+\begin{table}[H]
+\centering\small
+\caption{Speedup of C over A with 8 workers, by groups per worker. In brackets: particles per call. Bold: the fastest. Median of 6 runs, from a session of its own.}
+\begin{tabular}{lrrrrrr}
+\toprule
+ &  & \multicolumn{5}{c}{groups per worker} \\
+function & particles & 1 & 2 & 4 (default) & 8 & 16 \\
+\midrule
+light & 100 & \textbf{1.11} (13) & 0.74 (7) & 0.58 (4) & 0.30 (2) & 0.13 (1) \\
+light & 1000 & \textbf{3.70} (125) & 2.66 (63) & 2.25 (32) & 1.14 (16) & 0.83 (8) \\
+light & 5000 & \textbf{5.90} (625) & 5.65 (313) & 5.29 (157) & 5.35 (79) & 3.80 (40) \\
+heavier & 100 & \textbf{4.91} (13) & 4.80 (7) & 4.44 (4) & 2.97 (2) & 2.03 (1) \\
+heavier & 1000 & 8.05 (125) & 13.2 (63) & 13.3 (32) & \textbf{15.1} (16) & 14.3 (8) \\
+heavier & 5000 & 2.69 (625) & 3.80 (313) & 8.82 (157) & 16.3 (79) & \textbf{17.7} (40) \\
+\bottomrule
+\end{tabular}
+\end{table}

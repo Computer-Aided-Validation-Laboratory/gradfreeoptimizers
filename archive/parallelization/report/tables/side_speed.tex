@@ -1,0 +1,18 @@
+\begin{table}[H]
+\centering\small
+\caption{Speed against pygmo's fastest setting in each case, which includes the hand-built pool for vectorized functions. Python: versions B and C with 8 workers. C++: version A.}
+\begin{tabular}{lr}
+\toprule
+situation & gfo is faster by a factor of \\
+\midrule
+C++ objective, cheap, one thread & 1.59 to 5.19 \\
+C++ objective, cheap, $d = 50$, threads allowed & 6.87 to 10.8 \\
+C++ objective, 5 to 390 \textmu s, one thread & 1.02 to 1.49 \\
+Python, one point per call, 0.8 to 79 \textmu s & 2.30 to 6.99 \\
+Python, one point per call, 0.8 ms and more & 1.04 to 1.19 \\
+Python, vectorized, light function & 2.75 to 12.9 \\
+Python, vectorized, heavier function & 1.36 to 3.52 \\
+PSO time only, vectorized & 14.0 to 27.4 \\
+\bottomrule
+\end{tabular}
+\end{table}

@@ -1,0 +1,16 @@
+\begin{table}[H]
+\centering\small
+\caption{Light problems: speedup of C over A (Python objective, one thread). Below 1: C is slower.}
+\begin{tabular}{rlrrr}
+\toprule
+$d$ & setup & geometric mean & lowest & highest \\
+\midrule
+2 & C, 8 workers & 0.17 & 0.15 & 0.18 \\
+2 & C, 8 workers, 1 group & 0.30 & 0.27 & 0.37 \\
+10 & C, 8 workers & 0.28 & 0.23 & 0.36 \\
+10 & C, 8 workers, 1 group & 0.57 & 0.49 & 0.68 \\
+30 & C, 8 workers & 1.13 & 0.75 & 1.75 \\
+30 & C, 8 workers, 1 group & 1.94 & 1.34 & 2.67 \\
+\bottomrule
+\end{tabular}
+\end{table}

@@ -1,0 +1,14 @@
+{
+  "backends": "['limit', 'gfo-serial', 'gfo-pool-tuned', 'gfo-serial@B_shared_workers', 'gfo-workers@B_shared_workers', 'pygmo-serial', 'pygmo-mp', 'pygmo-mp-tuned']",
+  "workers": "[1, 8]",
+  "particles": "[100]",
+  "dims": "10",
+  "levels": "[0, 2500]",
+  "passes": "1",
+  "repeats": "1",
+  "rest": "0.3",
+  "output": "/mnt/d/Projects/Placement/Codes/dev/gradfreeoptimizers/parallelization_improvement/results/smoke",
+  "live": "/mnt/d/Projects/Placement/Codes/dev/gradfreeoptimizers/parallelization_improvement/results/smoke_report.md",
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "python": "3.10.12"
+}
