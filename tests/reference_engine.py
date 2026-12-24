@@ -165,7 +165,7 @@ def run_reference_pso(
     units: np.ndarray = np.array([to_unit(bits) for bits in generate_bits(seed, count)])
 
     def read_block(block: int) -> np.ndarray:
-        # One block of the stream: shape (n, d, 2), last axis = slot.
+        """Read one block of the stream: shape (n, d, 2), last axis = slot."""
         cells: list[np.ndarray] = []
         for jj in range(n):
             start: int = calc_position(d, block, jj, 0, 0)

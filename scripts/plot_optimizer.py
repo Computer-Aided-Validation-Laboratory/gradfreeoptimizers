@@ -21,7 +21,7 @@ from pathlib import Path
 import matplotlib
 
 from gfo import post
-from gfo.optimizer import DEFAULT_OPTIMIZER_DIR
+from gfo.constants.pso_defaults import DEFAULT_OPTIMIZER_DIR
 
 POST_SUFFIX = "_post"  # Default output: <run>_post/optimizer/ next to the run.
 POST_SUBDIR = "optimizer"

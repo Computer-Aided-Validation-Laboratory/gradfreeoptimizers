@@ -63,6 +63,7 @@ class PymooBatchProblem(Problem):
     """pymoo problem evaluating a gfo example problem (pymoo needs a subclass)."""
 
     def __init__(self, problem: gfo.problems.IProblem, d: int) -> None:
+        """Wrap ``problem`` in ``d`` dimensions with its default bounds."""
         super().__init__(
             n_var=d, n_obj=1, xl=np.full(d, problem.lo), xu=np.full(d, problem.hi)
         )
@@ -71,6 +72,7 @@ class PymooBatchProblem(Problem):
     def _evaluate(
         self, x: np.ndarray, out: dict[str, np.ndarray], *args: object, **kwargs: object
     ) -> None:
+        """pymoo's hook: evaluate the whole population ``x`` into ``out["F"]``."""
         out["F"] = self.problem.evaluate(x)
 
 

@@ -9,24 +9,29 @@ Quick start::
     problem = gfo.problems.Rastrigin()
     result = gfo.pso(problem.evaluate, problem.lo, problem.hi, d=10)
 
-    # The same problem in C++: the whole run stays in C++. Serial by
-    # default; backend=gfo.EBackend.CPU_PARALLEL spreads the particles over
-    # all cores (worth it for expensive objectives).
-    cpp_problem = gfo.cpp_problems.Rastrigin()
-    result = gfo.pso(cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10)
-
     print(result.best_val, result.best_pos)
+
+A run is serial by default. To use several cores, configure the parallel part
+first, then pass it in. The result is the same as the serial one::
+
+    parallel_settings = gfo.ParallelSettings()  # Every physical core.
+    result = gfo.pso(
+        problem.evaluate, problem.lo, problem.hi, d=10,
+        parallel=parallel_settings,
+    )
+
+This pays off for many particles or an expensive objective.
 
 Contents:
 
 - ``gfo.pso``: the particle swarm optimizer.
-- ``gfo.EBackend``: serial or CPU parallel particle loop.
+- ``gfo.ParallelSettings``: how a run uses several cores.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
-- ``gfo.cpp_problems``: the same problems in C++.
+- ``gfo.cpp_problems``: the same problems in C++, passed to ``gfo.pso`` directly.
 - ``gfo.post``: plots and animations of saved optimizer runs. Import it with
   ``from gfo import post`` (it pulls in matplotlib).
-- ``gfo.PSOSettings``, ``gfo.PSOBackend``, ``gfo.PSOResult``,
-  ``gfo.PSODiagnostics``: the C++ types.
+- ``gfo.PSOSettings``, ``gfo.PSOResult``, ``gfo.PSODiagnostics``: the C++
+  types.
 - ``gfo.OPENMP``, ``gfo.MAX_THREADS``: how the extension was built.
 
 The C++ extension is built with ``python scripts/build.py``.
@@ -41,12 +46,12 @@ except ImportError as exc:
     ) from exc
 
 from gfo import problems
-from gfo.optimizer import CppProblem, EBackend, pso
+from gfo.optimizer import CppProblem, pso
+from gfo.parallel_settings import ParallelSettings
 
 __version__ = "0.1.0"
 
 cpp_problems = _pso.problems
-PSOBackend = _pso.PSOBackend
 PSOSettings = _pso.PSOSettings
 PSOResult = _pso.PSOResult
 PSODiagnostics = _pso.PSODiagnostics
@@ -57,11 +62,10 @@ __all__ = [
     "MAX_THREADS",
     "OPENMP",
     "CppProblem",
-    "EBackend",
-    "PSOBackend",
     "PSODiagnostics",
     "PSOResult",
     "PSOSettings",
+    "ParallelSettings",
     "cpp_problems",
     "problems",
     "pso",

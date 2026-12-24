@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from matplotlib.figure import Figure
 
-from gfo.post.constants import HISTORY_FILENAME, LOSS_FILENAME
+from gfo.constants.post_constants import HISTORY_FILENAME, LOSS_FILENAME
 from gfo.post.loaders import OptimizerHistory, OptimizerLoss, load_history, load_loss
 from gfo.post.plots import (
     DEFAULT_LABELS,
@@ -48,7 +48,7 @@ AnimatedPlot = Callable[..., tuple[Figure, FuncAnimation]]
 
 
 def select_static_figures(dims: int) -> list[tuple[str, StaticPlot]]:
-    """The static history figures (file stem, plot) of a run with ``dims``."""
+    """Select the static history figures (file stem, plot) for ``dims``."""
     figures: list[tuple[str, StaticPlot]] = []
     if dims == 1:
         figures.append(
@@ -78,7 +78,7 @@ def select_static_figures(dims: int) -> list[tuple[str, StaticPlot]]:
 
 
 def select_animations(dims: int) -> list[tuple[str, AnimatedPlot]]:
-    """The animations (file stem, animation) of a run with ``dims`` (d <= 3).
+    """Select the animations (file stem, animation) for ``dims`` (d <= 3).
 
     Every animation is called as ``animate(history, labels=..., animation=...)``.
     """
