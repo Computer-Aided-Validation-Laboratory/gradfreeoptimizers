@@ -36,7 +36,11 @@ PACKAGE_DIR = SRC_DIR / "gfo"
 BUILD_DIR = ROOT / "build"
 
 MODULE_NAME = "_pso"
-ENGINE_SOURCES = (SRC_DIR / "pso" / "pso.cpp", SRC_DIR / "pso" / "pso_diagnostics.cpp")
+ENGINE_SOURCES = (
+    SRC_DIR / "pso" / "pso.cpp",
+    SRC_DIR / "pso" / "pso_diagnostics.cpp",
+    SRC_DIR / "pso" / "inertia" / "inertia.cpp",
+)
 EXTENSION_SOURCES = (*ENGINE_SOURCES, SRC_DIR / "pso" / "pso_bindings.cpp")
 EXAMPLE_SOURCES = (ROOT / "examples" / "cpp_example.cpp", *ENGINE_SOURCES)
 EXAMPLE_NAME = "gfo_example"

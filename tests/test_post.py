@@ -264,6 +264,42 @@ def test_run_without_history_only_gets_the_loss_curve(tmp_path: Path) -> None:
     assert [path.name for path in saved] == ["loss_curve.png"]
 
 
+def test_inertia_curve_shows_the_history_of_the_run() -> None:
+    """The curve is the run's inertia weight, without iteration 0 (it has none)."""
+    result = gfo.pso(
+        gfo.cpp_problems.Sphere(),
+        -5.0,
+        5.0,
+        d=2,
+        iterations=20,
+        inertia=gfo.InertiaSettings("linear"),
+    )
+    fig = post.plot_inertia_curve(result.inertia_history)
+    (line,) = fig.axes[0].lines
+    np.testing.assert_array_equal(line.get_xdata(), np.arange(1, 20))
+    np.testing.assert_array_equal(line.get_ydata(), result.inertia_history[1:])
+    plt.close(fig)
+
+
+def test_inertia_curve_rejects_a_run_without_one() -> None:
+    result = gfo.pso(
+        gfo.cpp_problems.Sphere(),
+        -5.0,
+        5.0,
+        d=2,
+        iterations=5,
+        inertia=gfo.InertiaSettings("rank"),
+    )
+    with pytest.raises(ValueError, match="every particle has its own"):
+        post.plot_inertia_curve(result.inertia_history)
+
+
+@pytest.mark.parametrize("shape", [(0,), (1,), (5, 2)])
+def test_inertia_curve_rejects_a_wrong_shape(shape: tuple[int, ...]) -> None:
+    with pytest.raises(ValueError, match="at least 2"):
+        post.plot_inertia_curve(np.zeros(shape))
+
+
 def test_missing_optimizer_folder_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         post.save_optimizer_figures(tmp_path / "missing", tmp_path / "figures")

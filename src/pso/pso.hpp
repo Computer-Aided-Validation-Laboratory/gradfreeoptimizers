@@ -45,6 +45,7 @@
 #endif
 
 #include "wyrand.hpp"
+#include "inertia/inertia.hpp"
 #include "pso_workers_constants.hpp"
 #include "pso_diagnostics.hpp"
 
@@ -108,18 +109,12 @@ struct GBSwarmTopology {
     GBSwarmTopology(const GBSwarmTopology&) = delete;
     GBSwarmTopology& operator=(const GBSwarmTopology&) = delete;
 
-    //Round a number of doubles up to whole cache lines (pso_workers::CACHE_LINE_BYTES).
-    static constexpr size_t round_to_cache_line(size_t doubles) {
-        constexpr size_t per_line {pso_workers::CACHE_LINE_BYTES / sizeof(double)};
-        return (doubles + per_line - 1) / per_line * per_line;
-    }
-
     //Where the global best starts. Every worker reads it all the time, so it gets cache lines of its own: otherwise every
     //write to a neighbouring pbest_val would force all of them to fetch it again.
-    static size_t global_best_offset(size_t nparticles_, size_t ndims_) { return round_to_cache_line((3 * ndims_ + 1) * nparticles_); }
+    static size_t global_best_offset(size_t nparticles_, size_t ndims_) { return pso_workers::round_to_cache_line((3 * ndims_ + 1) * nparticles_); }
 
     //Number of doubles the swarm needs.
-    static size_t memory_size(size_t nparticles_, size_t ndims_) { return global_best_offset(nparticles_, ndims_) + round_to_cache_line(ndims_ + 1); }
+    static size_t memory_size(size_t nparticles_, size_t ndims_) { return global_best_offset(nparticles_, ndims_) + pso_workers::round_to_cache_line(ndims_ + 1); }
 
     //Draw the initial positions and velocities, and reset the bests to +infinity.
     void initialize(unsigned long long seed, double initial_velocity_rate, double max_velocity_rate);
@@ -158,7 +153,7 @@ enum class PSOBackend {
 struct PSOSettings {
     int iterations {100};                   //Iterations to run the loop for.
     size_t particles {20};                  //Number of particles.
-    double inertia {0.729};                 //Inertia term. Default is 0.729 to ensure stability (Clerc-Kennedy).
+    InertiaSettings inertia {};             //Inertia term: a number for a constant one, or a method that changes it during the run (inertia/inertia.hpp). Default is 0.729 to ensure stability (Clerc-Kennedy).
     double acceleration1 {1.49445};         //Acceleration (Cognitive Influence) term. Defaults to 1.49445 (stability).
     double acceleration2 {1.49445};         //Acceleration (Social Influence) term. Defaults to 1.49445 (stability).
     double max_velocity_rate {0.15};        //Velocity clamp, as a fraction of the domain width (unit hypercube). Same meaning as pymoo's max_velocity_rate.
@@ -191,6 +186,7 @@ struct PSOResult {
     std::vector<double> best_pos;       //Best position in PHYSICAL coordinates.
     double best_val;                    //Objective value at best_pos.
     std::vector<double> loss_history;   //Global best value after every iteration.
+    std::optional<std::vector<double>> inertia_history; //Inertia weight of every iteration (NaN for iteration 0, which uses none). Empty if every particle has its own.
     long long evaluations {0};          //Number of objective evaluations.
     PSODiagnostics diagnostics;         //Timings of the run.
 };
@@ -239,11 +235,13 @@ inline std::uint64_t first_draw(size_t ndims, std::uint64_t block, size_t partic
  * @brief Velocity and position update of one particle mapped to physical coordinates.
  *
  * This is the main update function.
+ * inertia_weight belongs to this particle and iteration (InertiaState::get_inertia_weight).
  * r1 and r2 are read straight from the run's random stream at fixed positions, so no generator is built and
  * any thread can move any particle.
  */
-inline void update_particle(GBSwarmTopology& swarm_state, size_t particle_idx, int iteration, const PSOSettings& settings,
-                            const std::vector<double>& search_lo, const std::vector<double>& search_hi, double* xphys){
+inline void update_particle(GBSwarmTopology& swarm_state, size_t particle_idx, int iteration, double inertia_weight,
+                            const PSOSettings& settings, const std::vector<double>& search_lo,
+                            const std::vector<double>& search_hi, double* xphys){
 
     const size_t ndims {swarm_state.ndims};
     const double vmax {settings.max_velocity_rate};
@@ -265,7 +263,7 @@ inline void update_particle(GBSwarmTopology& swarm_state, size_t particle_idx, i
             const double cognitive_influence {swarm_state.pbest_pos[index] - pos};
             const double social_influence {swarm_state.gbest_pos[d] - pos};
 
-            vel = (settings.inertia * vel)                          //Inertia Term.
+            vel = (inertia_weight * vel)                            //Inertia Term.
                 + (settings.acceleration1 * r1 * cognitive_influence) //Cognitive Influence Term.
                 + (settings.acceleration2 * r2 * social_influence);   //Social Influence Term.
             vel = std::clamp(vel, -vmax, vmax);
@@ -301,6 +299,17 @@ inline void update_personal_best(GBSwarmTopology& swarm_state, size_t particle_i
         const double* pos_ptr {swarm_state.x(particle_idx)};
         std::copy(pos_ptr, pos_ptr + swarm_state.ndims, &swarm_state.pbest_pos[particle_idx * swarm_state.ndims]);
     }
+}
+
+/**
+ * @brief Everything that happens with the value of an evaluated particle: the inertia method, if it uses values, then the
+ * personal best.
+ *
+ * Only touches this particle's data and the caller's own successes counter (see InertiaState::record_value).
+ */
+inline void record_evaluation(GBSwarmTopology& swarm_state, InertiaState& inertia_state, size_t particle_idx, double f_val, size_t& successes){
+    if(inertia_state.uses_values) inertia_state.record_value(particle_idx, f_val, swarm_state.pbest_val[particle_idx], successes);
+    update_personal_best(swarm_state, particle_idx, f_val);
 }
 
 /**
@@ -401,6 +410,10 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
     //Create and initialize the particle swarm.
     GBSwarmTopology swarm_state(nparticles, ndims, settings.seed, settings.initial_velocity_rate, settings.max_velocity_rate);
 
+    //Inertia weights. Most methods are already completely calculated here.
+    InertiaState inertia_state(resolve_inertia(settings.inertia), nparticles, iterations, nullptr);
+    inertia_state.initialize(settings.seed);
+
     //Physical coordinates of every particle (row-major, nparticles x ndims) and their objective values.
     //Allocated once, each particle only ever touches its own row, so this is thread safe.
     std::vector<double> xphys(nparticles * ndims);
@@ -428,31 +441,33 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
     for(int iteration = 0; iteration < iterations; ++iteration){
         const auto iter_start {Clock::now()};
         IterationTimes times;
+        size_t successes {0};   //Particles that improved their personal best. Only counted if the inertia method needs it.
 
         if constexpr (!Batch){
             //Particles are independent within an iteration, so they are evaluated in parallel.
             //Static scheduling is being used here for some more robustness. Each thread gets one block of neighbouring particles,
             //because neighbours share cache lines.
             double update_acc {0.0}, objective_acc {0.0};
-            #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1) reduction(+:update_acc, objective_acc)
+            #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1) reduction(+:update_acc, objective_acc, successes)
             for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
                 double* x {&xphys[particle_idx * ndims]};
+                const double inertia_weight {inertia_state.get_inertia_weight(particle_idx, iteration)};
                 if(print_diagnostics){
                     const auto t0 {Clock::now()};
-                    update_particle(swarm_state, particle_idx, iteration, settings, search_lo, search_hi, x);
+                    update_particle(swarm_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, x);
                     const auto t1 {Clock::now()};
                     const double f_val {objective(static_cast<const double*>(x), ndims)};
                     const auto t2 {Clock::now()};
                     fvals[particle_idx] = f_val;
-                    update_personal_best(swarm_state, particle_idx, f_val);
+                    record_evaluation(swarm_state, inertia_state, particle_idx, f_val, successes);
                     update_acc += seconds_between(t0, t1) + seconds_between(t2, Clock::now());
                     objective_acc += seconds_between(t1, t2);
                 }
                 else{
-                    update_particle(swarm_state, particle_idx, iteration, settings, search_lo, search_hi, x);
+                    update_particle(swarm_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, x);
                     const double f_val {objective(static_cast<const double*>(x), ndims)};
                     fvals[particle_idx] = f_val;
-                    update_personal_best(swarm_state, particle_idx, f_val);
+                    record_evaluation(swarm_state, inertia_state, particle_idx, f_val, successes);
                 }
             }
             times.swarm_s = seconds_between(iter_start, Clock::now());
@@ -463,7 +478,8 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
             //Move every particle in parallel, then hand the whole swarm to the batch objective in one call.
             #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
             for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-                update_particle(swarm_state, particle_idx, iteration, settings, search_lo, search_hi, &xphys[particle_idx * ndims]);
+                const double inertia_weight {inertia_state.get_inertia_weight(particle_idx, iteration)};
+                update_particle(swarm_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, &xphys[particle_idx * ndims]);
             }
             const auto t_moved {Clock::now()};
             times.swarm_s = seconds_between(iter_start, t_moved);
@@ -475,13 +491,14 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
             times.objective_s = inner >= 0.0 ? inner : times.evaluate_s;
 
             for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-                update_personal_best(swarm_state, particle_idx, fvals[particle_idx]);
+                record_evaluation(swarm_state, inertia_state, particle_idx, fvals[particle_idx], successes);
             }
         }
 
-        //Check for global best.
+        //Check for global best, then calculate the next iteration's inertia weights if they depend on the swarm.
         const auto t_best {Clock::now()};
         update_global_best(swarm_state);
+        inertia_state.finish_iteration(iteration, swarm_state.pbest_val, swarm_state.gbest_val, successes);
         result.loss_history.push_back(swarm_state.gbest_val);
         const auto t_output {Clock::now()};
         times.best_s = seconds_between(t_best, t_output);
@@ -533,6 +550,7 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
     for(size_t d = 0; d < ndims; ++d){
         result.best_pos[d] = search_lo[d] + swarm_state.gbest_pos[d] * (search_hi[d] - search_lo[d]);
     }
+    result.inertia_history = inertia_state.collect_history();
     result.evaluations = stats.evaluations;
     stats.total_s = seconds_between(run_start, Clock::now());
 

@@ -122,12 +122,16 @@ class SwarmSteps:
         Personal best minus position before the update.
     social : np.ndarray
         Global best minus position before the update.
+    iteration, particle : np.ndarray
+        Where the step belongs, to look up weights that change.
     """
 
     velocity: np.ndarray
     previous_velocity: np.ndarray
     cognitive: np.ndarray
     social: np.ndarray
+    iteration: np.ndarray
+    particle: np.ndarray
 
 
 def evaluate_unit_rastrigin(points: np.ndarray) -> np.ndarray:
@@ -247,11 +251,14 @@ def calc_swarm_steps(
     after: np.ndarray = velocity[1:]
     before: np.ndarray = velocity[:-1]
     checkable: np.ndarray = np.isfinite(after) & np.isfinite(before)
+    step, particle, _ = np.nonzero(checkable)
     return SwarmSteps(
         velocity=after[checkable],
         previous_velocity=before[checkable],
         cognitive=cognitive[checkable],
         social=social[checkable],
+        iteration=step + 1,
+        particle=particle,
     )
 
 
@@ -259,7 +266,7 @@ def calc_swarm_steps(
 def find_velocity_violations(
     steps: SwarmSteps,
     *,
-    inertia: float,
+    inertia: float | np.ndarray,
     acceleration1: float,
     acceleration2: float,
     max_velocity_rate: float,
@@ -269,7 +276,7 @@ def find_velocity_violations(
     The update is ``v = clamp(w v_prev + c1 r1 cognitive + c2 r2 social,
     -vmax, vmax)``. An unclamped step must lie in the interval spanned by r1
     and r2, a clamped one must have an unclamped value that can reach the
-    clamp.
+    clamp. ``inertia`` is one weight, or the weight of every step, shape (m,).
 
     Returns
     -------

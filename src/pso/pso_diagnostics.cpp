@@ -84,7 +84,7 @@ void print_start_banner(const PSOSettings& settings, size_t ndims, int threads, 
     std::cout << " | Particles = " << settings.particles << " | Dimensions = " << ndims << " | Iterations = " << settings.iterations
               << " | Backend = " << (settings.backend == PSOBackend::Serial ? "serial" : "CPU parallel") << " | Threads = " << threads
               << " | Objective = " << (batch ? "batch (one call per iteration)" : "C++") << " |\n";
-    std::cout << " | Inertia = " << settings.inertia << " | Acceleration 1 = " << settings.acceleration1
+    std::cout << " | Inertia = " << describe_inertia(settings.inertia) << " | Acceleration 1 = " << settings.acceleration1
               << " | Acceleration 2 = " << settings.acceleration2 << " | Max velocity rate = " << settings.max_velocity_rate
               << " | Initial velocity rate = " << settings.initial_velocity_rate << " | Seed = " << settings.seed << " |\n";
     std::cout << " | Bounds = " << (settings.default_bounds ? "unit hypercube" : "physical")

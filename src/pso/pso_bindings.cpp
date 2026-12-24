@@ -253,7 +253,7 @@ py::class_<Problem> bind_problem(py::module_& m, const char* doc, std::vector<st
 
 std::string settings_repr(const PSOSettings& s){
     std::ostringstream out;
-    out << "PSOSettings(iterations=" << s.iterations << ", particles=" << s.particles << ", inertia=" << s.inertia
+    out << "PSOSettings(iterations=" << s.iterations << ", particles=" << s.particles << ", inertia=" << describe_inertia(s.inertia)
         << ", acceleration1=" << s.acceleration1 << ", acceleration2=" << s.acceleration2
         << ", max_velocity_rate=" << s.max_velocity_rate << ", initial_velocity_rate=" << s.initial_velocity_rate
         << ", seed=" << s.seed << ", default_bounds=" << (s.default_bounds ? "True" : "False")
@@ -284,6 +284,36 @@ PYBIND11_MODULE(_pso, m){
     py::enum_<PSOBackend>(m, "PSOBackend", "How the particle loop runs: SERIAL (one thread) or CPU_PARALLEL (OpenMP).")
         .value("SERIAL", PSOBackend::Serial)
         .value("CPU_PARALLEL", PSOBackend::CpuParallel);
+
+    //INERTIA (used by gfo/inertia_settings.py).
+    py::class_<InertiaSettings>(m, "InertiaSettings", "How the inertia weight is set. A parameter that is None gets the method's default.")
+        .def(py::init([](const std::string& method){ return InertiaSettings(find_inertia_method(method)); }), py::arg("method"))
+        .def(py::init<double>(), py::arg("weight"))
+        .def_property_readonly("method", [](const InertiaSettings& s){ return get_inertia_methods().at(static_cast<size_t>(s.method)).name; })
+        .def_readwrite("weight", &InertiaSettings::weight)
+        .def_readwrite("w_start", &InertiaSettings::w_start)
+        .def_readwrite("w_end", &InertiaSettings::w_end)
+        .def_readwrite("w_min", &InertiaSettings::w_min)
+        .def_readwrite("w_max", &InertiaSettings::w_max)
+        .def_readwrite("d1", &InertiaSettings::d1)
+        .def_readwrite("d2", &InertiaSettings::d2)
+        .def_readwrite("k", &InertiaSettings::k)
+        .def_readwrite("oscillating_fraction", &InertiaSettings::oscillating_fraction)
+        .def_readwrite("offset", &InertiaSettings::offset)
+        .def_readwrite("w_initial", &InertiaSettings::w_initial)
+        .def_readwrite("alpha", &InertiaSettings::alpha)
+        .def_readwrite("beta", &InertiaSettings::beta)
+        .def("__repr__", [](const InertiaSettings& s){ return "InertiaSettings(" + describe_inertia(s) + ")"; });
+    py::implicitly_convertible<double, InertiaSettings>();
+    m.def("inertia_methods", []{
+        py::dict methods;
+        for(const auto& info : get_inertia_methods()){
+            py::dict parameters;
+            for(const auto& parameter : info.parameters) parameters[py::str(parameter.name)] = parameter.default_value;
+            methods[py::str(info.name)] = parameters;
+        }
+        return methods;
+    }, "Every inertia method: {name: {parameter: default}}.");
 
     //SETTINGS.
     py::class_<PSOSettings>(m, "PSOSettings", "Settings for one PSO run. Every field has a default (the original v0.1 values).")
@@ -351,6 +381,10 @@ PYBIND11_MODULE(_pso, m){
         .def_property_readonly("best_pos", [](const PSOResult& r){ return to_numpy(r.best_pos); })
         .def_readonly("best_val", &PSOResult::best_val)
         .def_property_readonly("loss_history", [](const PSOResult& r){ return to_numpy(r.loss_history); })
+        .def_property_readonly("inertia_history", [](const PSOResult& r) -> std::optional<py::array_t<double>> {
+            if(!r.inertia_history) return std::nullopt;
+            return to_numpy(*r.inertia_history);
+        }, "Inertia weight of every iteration, NaN for iteration 0 (it has no velocity update). None if every particle has its own.")
         .def_readonly("evaluations", &PSOResult::evaluations)
         .def_readonly("diagnostics", &PSOResult::diagnostics)
         .def("__repr__", [](const PSOResult& r){

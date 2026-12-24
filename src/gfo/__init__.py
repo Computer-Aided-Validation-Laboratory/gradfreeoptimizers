@@ -25,6 +25,7 @@ This pays off for many particles or an expensive objective.
 Contents:
 
 - ``gfo.pso``: the particle swarm optimizer.
+- ``gfo.InertiaSettings``: how the inertia weight changes during a run.
 - ``gfo.ParallelSettings``: how a run uses several cores.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
 - ``gfo.cpp_problems``: the same problems in C++, passed to ``gfo.pso`` directly.
@@ -46,6 +47,7 @@ except ImportError as exc:
     ) from exc
 
 from gfo import problems
+from gfo.inertia_settings import InertiaSettings
 from gfo.optimizer import CppProblem, pso
 from gfo.parallel_settings import ParallelSettings
 
@@ -62,6 +64,7 @@ __all__ = [
     "MAX_THREADS",
     "OPENMP",
     "CppProblem",
+    "InertiaSettings",
     "PSODiagnostics",
     "PSOResult",
     "PSOSettings",

@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 import gfo
+from gfo.constants.pso_defaults import DEFAULT_INERTIA
 from validation_targets import VALIDATION_TARGETS, EAlgorithm, SolvableCase
 
 pytest.importorskip("pymoo")
@@ -95,7 +96,7 @@ def calc_both_errors(name: str, d: int) -> tuple[np.ndarray, np.ndarray]:
         algorithm = PSO(
             pop_size=n_particles,
             sampling=FloatRandomSampling(),
-            w=gfo.PSOSettings().inertia,
+            w=DEFAULT_INERTIA,
             c1=gfo.PSOSettings().acceleration1,
             c2=gfo.PSOSettings().acceleration2,
             max_velocity_rate=gfo.PSOSettings().max_velocity_rate,

@@ -21,7 +21,9 @@ def test_python_defaults_match_the_cpp_defaults() -> None:
 
     assert settings.particles == pso_defaults.DEFAULT_PARTICLES
     assert settings.iterations == pso_defaults.DEFAULT_ITERATIONS
-    assert settings.inertia == pso_defaults.DEFAULT_INERTIA
+    assert settings.inertia.method == "constant"
+    constant_defaults = gfo._pso.inertia_methods()["constant"]
+    assert constant_defaults == {"weight": pso_defaults.DEFAULT_INERTIA}
     assert settings.acceleration1 == pso_defaults.DEFAULT_ACCELERATION
     assert settings.acceleration2 == pso_defaults.DEFAULT_ACCELERATION
     assert settings.max_velocity_rate == pso_defaults.DEFAULT_MAX_VELOCITY_RATE
