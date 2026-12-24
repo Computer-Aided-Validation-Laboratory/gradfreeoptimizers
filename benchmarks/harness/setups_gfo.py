@@ -105,7 +105,7 @@ def run_cpp_threads(
     resources: CaseResources,
 ) -> LibraryRun:
     """gfo-cpp-threads: the C++ twin on ``settings.cores`` threads."""
-    parallel_settings = gfo.ParallelSettings(cores=settings.cores)
+    parallel_settings = gfo.ParallelSettings(threads_per_worker=settings.cores)
     return run_gfo(
         case.cpp_problem, case, seed, iterations,
         vectorized=True, parallel_settings=parallel_settings, counted=None,
@@ -137,7 +137,7 @@ def run_python_threads(
 ) -> LibraryRun:
     """gfo-py-threads: one process, the swarm moved on ``cores`` C++ threads."""
     parallel_settings = gfo.ParallelSettings(
-        cores=settings.cores, threads_per_worker=settings.cores
+        workers=1, threads_per_worker=settings.cores
     )
     return run_gfo(
         counted.evaluate_batch, case, seed, iterations,
@@ -154,7 +154,7 @@ def run_python_workers(
     resources: CaseResources,
 ) -> LibraryRun:
     """gfo-py-workers: ``cores`` worker processes, default groups (4 each)."""
-    parallel_settings = gfo.ParallelSettings(cores=settings.cores)
+    parallel_settings = gfo.ParallelSettings(workers=settings.cores)
     return run_gfo(
         counted.evaluate_batch, case, seed, iterations,
         vectorized=True, parallel_settings=parallel_settings, counted=None,
@@ -170,7 +170,9 @@ def run_python_workers_one_group(
     resources: CaseResources,
 ) -> LibraryRun:
     """gfo-py-workers-g1: ``cores`` worker processes, one group each."""
-    parallel_settings = gfo.ParallelSettings(cores=settings.cores, groups_per_worker=1)
+    parallel_settings = gfo.ParallelSettings(
+        workers=settings.cores, groups_per_worker=1
+    )
     return run_gfo(
         counted.evaluate_batch, case, seed, iterations,
         vectorized=True, parallel_settings=parallel_settings, counted=None,
@@ -187,8 +189,14 @@ def run_python_nested(
     threads: int,
 ) -> LibraryRun:
     """Nested: ``cores / threads`` worker processes with ``threads`` threads each."""
+    # Every setup must use the same cores, so an uneven split is an error.
+    if settings.cores % threads:
+        raise ValueError(
+            f"cores ({settings.cores}) must be a multiple of {threads} for the "
+            f"nested setup with {threads} threads per worker"
+        )
     parallel_settings = gfo.ParallelSettings(
-        cores=settings.cores, threads_per_worker=threads
+        workers=settings.cores // threads, threads_per_worker=threads
     )
     return run_gfo(
         counted.evaluate_batch, case, seed, iterations,
@@ -244,7 +252,7 @@ def run_point_workers(
     resources: CaseResources,
 ) -> LibraryRun:
     """gfo-point-workers: one point per call in ``cores`` worker processes."""
-    parallel_settings = gfo.ParallelSettings(cores=settings.cores)
+    parallel_settings = gfo.ParallelSettings(workers=settings.cores)
     return run_gfo(
         counted.evaluate_point, case, seed, iterations,
         vectorized=False, parallel_settings=parallel_settings, counted=None,
@@ -260,8 +268,8 @@ GFO_SETUPS: tuple[SetupSpec, ...] = (
     ),
     SetupSpec(
         "gfo-cpp-threads", "gfo", EObjectiveKind.CPP,
-        "gfo.pso with the C++ twin, parallel=ParallelSettings(cores): every "
-        "thread moves and evaluates its share of the particles (OpenMP).",
+        "gfo.pso with the C++ twin, ParallelSettings(threads_per_worker=cores): "
+        "every thread moves and evaluates its share of the particles (OpenMP).",
         run_cpp_threads, needs_cpp_twin=True,
     ),
     SetupSpec(
@@ -272,13 +280,14 @@ GFO_SETUPS: tuple[SetupSpec, ...] = (
     ),
     SetupSpec(
         "gfo-py-threads", "gfo", EObjectiveKind.VECTORIZED,
-        "gfo.pso, vectorized, ParallelSettings(cores, threads_per_worker=cores): "
-        "one call per iteration, the particles moved on cores C++ threads.",
+        "gfo.pso, vectorized, ParallelSettings(workers=1, "
+        "threads_per_worker=cores): one call per iteration, the particles moved "
+        "on cores C++ threads.",
         run_python_threads,
     ),
     SetupSpec(
         "gfo-py-workers", "gfo", EObjectiveKind.VECTORIZED,
-        "gfo.pso, vectorized, ParallelSettings(cores): cores worker processes "
+        "gfo.pso, vectorized, ParallelSettings(workers=cores): worker processes "
         "on a swarm in shared memory, 4 groups of particles per worker, one call "
         "per group.",
         run_python_workers,
@@ -291,8 +300,9 @@ GFO_SETUPS: tuple[SetupSpec, ...] = (
     ),
     SetupSpec(
         "gfo-py-nested-t2", "gfo", EObjectiveKind.VECTORIZED,
-        "gfo.pso, vectorized, ParallelSettings(cores, threads_per_worker=2): "
-        "cores / 2 worker processes, each moving its groups (4 per worker) on 2 "
+        "gfo.pso, vectorized, ParallelSettings(workers=cores / 2, "
+        "threads_per_worker=2): worker processes, each moving its groups (4 per "
+        "worker) on 2 "
         "C++ threads and evaluating each group in one call.",
         run_python_nested_two_threads,
     ),
@@ -309,7 +319,7 @@ GFO_SETUPS: tuple[SetupSpec, ...] = (
     ),
     SetupSpec(
         "gfo-point-workers", "gfo", EObjectiveKind.POINT,
-        "gfo.pso with vectorized=False, ParallelSettings(cores): cores worker "
+        "gfo.pso with vectorized=False, ParallelSettings(workers=cores): worker "
         "processes, each moving, evaluating and remembering one particle at a "
         "time.",
         run_point_workers,

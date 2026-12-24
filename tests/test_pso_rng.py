@@ -339,7 +339,7 @@ def test_particles_do_not_depend_on_the_swarm_size() -> None:
 
 def record_hash(seed: int) -> str:
     """Trajectory hash of a short unit-box run on 4 threads of this process."""
-    parallel_settings = gfo.ParallelSettings(cores=4, threads_per_worker=4)
+    parallel_settings = gfo.ParallelSettings(workers=1, threads_per_worker=4)
     recorder, _ = record_unit_run(
         evaluate_unit_rastrigin,
         3,

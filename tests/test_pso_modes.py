@@ -85,17 +85,15 @@ def test_results_do_not_depend_on_threads(mode: str) -> None:
     Every random number of a run has a fixed position in the run's stream,
     so which thread moves a particle cannot matter. Compared: serial, and
     1, 2, 3 threads and every physical core. A Python objective stays in
-    this process (threads_per_worker = cores).
+    this process (workers = 1).
     """
     problem = gfo.cpp_problems.Ackley()
     objective = problem if mode == "cpp" else problem.evaluate
     results = [gfo.pso(objective, problem.lo, problem.hi, d=6, **SMALL)]
-    for cores in (1, 2, 3, count_physical_cores()):
-        parallel_settings = gfo.ParallelSettings(cores=cores)
-        if mode == "batch":
-            parallel_settings = gfo.ParallelSettings(
-                cores=cores, threads_per_worker=cores
-            )
+    for threads in (1, 2, 3, count_physical_cores()):
+        parallel_settings = gfo.ParallelSettings(
+            workers=1, threads_per_worker=threads
+        )
         results.append(
             gfo.pso(
                 objective,
@@ -153,7 +151,7 @@ def test_a_longer_run_extends_a_shorter_one() -> None:
 @pytest.mark.parametrize(
     "neutral",
     [
-        {"parallel": gfo.ParallelSettings(cores=3, threads_per_worker=3)},
+        {"parallel": gfo.ParallelSettings(workers=1, threads_per_worker=3)},
         {"verbose": True, "verbose_interval": 7},
         {"diagnostics": True, "diagnostics_interval": 5},
         {"save_loss": True, "save_history": True},

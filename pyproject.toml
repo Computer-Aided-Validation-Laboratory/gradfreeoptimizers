@@ -14,6 +14,8 @@ authors = [{ name = "Lavya D. Ghanwat" }]
 dependencies = [
     "numpy>=1.24",
     "matplotlib>=3.7",
+    # Sends the user's objective to the worker processes (gfo/workers.py).
+    "cloudpickle>=3.0",
 ]
 
 [project.optional-dependencies]

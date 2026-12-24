@@ -4,18 +4,15 @@ Python interface to the C++ particle swarm optimizer.
 
 ``gfo.pso`` picks the evaluation mode from the objective it is given:
 
-- A C++ example problem (``gfo.cpp_problems.Rastrigin()`` etc.): the whole
-  run, objective included, stays in C++ with the GIL released.
 - A Python callable: it is called once per iteration with the whole swarm,
   points of shape (n, d), and returns the n values. The swarm update in
   between runs in C++. With ``vectorized=False`` it takes a
   single point of shape (d,) and is called once per particle.
+- A built-in problem of ``gfo.cpp_problems``: the whole run stays in C++.
 
 A run is serial unless it gets ``parallel=``, a ``gfo.ParallelSettings``
-configured before the call (see gfo/parallel_settings.py). A C++ problem then
-runs on several threads, a Python objective in several worker processes. For
-the same seed and settings every mode and parallel setting visits exactly the
-same points.
+configured before the call (see gfo/parallel_settings.py). For the same seed
+and settings every mode and parallel setting visits exactly the same points.
 """
 
 from collections.abc import Callable, Sequence
@@ -52,7 +49,8 @@ CppProblem = (
     | _pso.problems.Schwefel
 )
 
-# Specifying the bounds and objective types. Bounds can be a scalar, a sequence of floats.
+# Specifying the bounds and objective types. Bounds can be a scalar, a sequence of
+# floats.
 Bounds = float | Sequence[float] | np.ndarray
 BatchObjective = Callable[[np.ndarray], np.ndarray]
 PointObjective = Callable[[np.ndarray], float]
@@ -103,18 +101,19 @@ def pso(
     """
     Minimize ``objective`` with the C++ particle swarm optimizer.
 
-    The problem is rescaled according to bounds and the search is in the unit hypercube [0, 1]^d : bounds and objective must use one consistent
-    system of units.
+    The problem is rescaled according to bounds and the search is in the unit
+    hypercube [0, 1]^d : bounds and objective must use one consistent system of
+    units.
 
     Inputs
     ------
     objective : callable or C++ problem
-        A C++ example problem (``gfo.cpp_problems.*``, runs fully in C++), or
-        a Python callable. By default the callable is vectorized: it gets
-        points of shape (n, d), one row per particle in physical coordinates,
-        and returns the n values, shape (n,). With ``vectorized=False`` it
-        gets one point of shape (d,) and returns a float. The points passed
-        to it are a fresh array every call.
+        A Python callable. By default it is vectorized: it gets points of
+        shape (n, d), one row per particle in physical coordinates, and
+        returns the n values, shape (n,). With ``vectorized=False`` it gets
+        one point of shape (d,) and returns a float. The points passed to it
+        are a fresh array every call. A problem of ``gfo.cpp_problems`` also
+        works, and runs fully in C++.
     lo, hi : float or sequence of float
         Lower and upper bounds. A scalar applies to every dimension, a
         sequence has one entry per dimension. Every problem in
@@ -131,7 +130,8 @@ def pso(
         Inertia, cognitive and social coefficients (defaults: Clerc-Kennedy
         constriction values).
     max_velocity_rate : float
-        Velocity clamp as a fraction of the domain width. This is important to specify properly otherwise the swarm can blow up very quickly!
+        Velocity clamp as a fraction of the domain width. This is important to
+        specify properly otherwise the swarm can blow up very quickly!
     initial_velocity_rate : float
         Initial velocities are uniform in ``[-rate, rate]`` (fraction of the
         domain width). 0 starts the swarm at rest.
@@ -145,19 +145,20 @@ def pso(
         Run on several cores; serial (one core) if not given. Configure it
         before the call, then pass it in::
 
-            parallel_settings = gfo.ParallelSettings(cores=8)
+            parallel_settings = gfo.ParallelSettings(workers=8)
             gfo.pso(objective, lo, hi, d=10, parallel=parallel_settings)
 
-        ``gfo.ParallelSettings()`` uses every physical core. A C++ problem
-        runs on threads. A Python objective runs in worker processes that
-        move, evaluate and remember their own particles in shared memory; a
-        vectorized one then gets a group of points per call, shape (group, d),
-        instead of the whole swarm. ``threads_per_worker`` trades worker
-        processes for C++ threads inside each (see ``gfo.ParallelSettings``). Same results as a serial run, as long as
-        a point's value does not depend on the other points in the call.
-        With worker processes, the objective must be picklable, a script must
-        call ``gfo.pso`` under ``if __name__ == "__main__":``, and console
-        output and saved files are not available yet.
+        ``gfo.ParallelSettings()`` uses every physical core, see its
+        documentation for the options. Worth it for many particles or an
+        expensive objective. Same results as a serial run, as long as a
+        point's value does not depend on the other points in the call.
+
+        With more than one worker, a vectorized objective gets a group of
+        points per call, shape (group, d), instead of the whole swarm. Every
+        worker gets its own copy of the objective. If the objective uses
+        something that cannot be copied, like an open file, move it to its
+        own module, which the workers import. Console output and saved files
+        are not available yet.
     verbose : bool
         Print a start and end summary and a line every ``verbose_interval``
         iterations.
@@ -212,7 +213,8 @@ def pso(
         )
     if is_cpp_problem and not vectorized:
         raise ValueError(
-            "vectorized=False only applies to Python objectives, Don't use it with a C++ problem!"
+            "vectorized=False only applies to Python objectives, Don't use it "
+            "with a C++ problem!"
         )
 
     # How the cores are used. None: one core.
@@ -250,7 +252,8 @@ def pso(
                 f"got shape {bound.shape}"
             )
 
-    # Type hinting the lists for the C++ interface. They are always of length d, even if the bounds are scalars.
+    # Type hinting the lists for the C++ interface. They are always of length d, even
+    # if the bounds are scalars.
     lo_list: list[float] = np.broadcast_to(lo_array, (dims,)).tolist()
     hi_list: list[float] = np.broadcast_to(hi_array, (dims,)).tolist()
 
@@ -259,7 +262,8 @@ def pso(
     settings.particles = validate_integer(n_particles, "n_particles", minimum=1)
     settings.iterations = validate_integer(iterations, "iterations", minimum=0)
     settings.seed = validate_integer(seed, "seed", minimum=0)
-    # Threads of this process. Worker processes each run the loop serially.
+    # Threads of this process. Worker processes get their own thread count, see
+    # run_pso_with_workers.
     threads: int = 1
     if layout is not None and not uses_workers:
         threads = layout.threads_per_worker
@@ -304,7 +308,8 @@ def pso(
             objective, dims, lo_list, hi_list, settings
         )
 
-    # Helper function for the non-vectorized case. It evaluates the objective one row at a time.
+    # Helper function for the non-vectorized case. It evaluates the objective one row
+    # at a time.
     def evaluate_rows(points: np.ndarray) -> np.ndarray:
         """Call the one-point objective on every row of ``points``, shape
         (n, d), and return the n values. The engine only calls batches."""

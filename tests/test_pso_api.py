@@ -8,7 +8,7 @@ import pytest
 
 import gfo
 from gfo.constants import pso_defaults
-from gfo.parallel_settings import count_physical_cores
+from gfo.parallel_settings import calc_parallel_layout, count_physical_cores
 from pso_testing import SwarmRecorder
 from tolerances import CSV_RTOL, IMPLEMENTATION_RTOL
 
@@ -65,10 +65,8 @@ def test_diagnostics_describe_the_run(mode: str) -> None:
     """Diagnostics match the run, and the timed parts never exceed the total."""
     problem = gfo.cpp_problems.Sphere()
     objective = problem if mode == "cpp" else problem.evaluate
-    # A Python objective stays in this process with threads_per_worker=cores.
-    parallel_settings = gfo.ParallelSettings(cores=2)
-    if mode == "batch":
-        parallel_settings = gfo.ParallelSettings(cores=2, threads_per_worker=2)
+    # One worker: a Python objective stays in this process.
+    parallel_settings = gfo.ParallelSettings(workers=1, threads_per_worker=2)
     result = gfo.pso(
         objective, problem.lo, problem.hi, d=3, parallel=parallel_settings, **SMALL
     )
@@ -191,23 +189,18 @@ def test_objective_may_return_any_n_numbers(returned: object) -> None:
         (0.0, 1.0, {"d": 2, "n_particles": 0}),
         (0.0, 1.0, {"d": 2, "iterations": -1}),
         (0.0, 1.0, {"d": 2, "seed": -1}),
-        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=0)}),
-        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=-1)}),
-        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=1.5)}),
-        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(cores=True)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(workers=0)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(workers=-1)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(workers=1.5)}),
+        (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(workers=True)}),
         (0.0, 1.0, {"d": 2, "parallel": gfo.ParallelSettings(threads_per_worker=0)}),
-        (
-            0.0,
-            1.0,
-            {"d": 2, "parallel": gfo.ParallelSettings(cores=4, threads_per_worker=3)},
-        ),
         (
             0.0,
             1.0,
             {
                 "d": 2,
                 "vectorized": False,
-                "parallel": gfo.ParallelSettings(cores=4, threads_per_worker=2),
+                "parallel": gfo.ParallelSettings(workers=2, threads_per_worker=2),
             },
         ),
         (0.0, 1.0, {"d": 2, "verbose_interval": 0}),
@@ -238,14 +231,14 @@ def test_invalid_settings_raise(lo: object, hi: object, kwargs: dict) -> None:
     [
         ({}, 1),
         ({"parallel": gfo.ParallelSettings()}, count_physical_cores()),
-        ({"parallel": gfo.ParallelSettings(cores=3)}, 3),
-        ({"parallel": gfo.ParallelSettings(cores=1)}, 1),
+        ({"parallel": gfo.ParallelSettings(threads_per_worker=3)}, 3),
+        ({"parallel": gfo.ParallelSettings(threads_per_worker=1)}, 1),
     ],
     ids=["serial_default", "physical_cores", "three", "one"],
 )
 def test_parallel_sets_the_thread_count(kwargs: dict, expected_threads: int) -> None:
     """Serial is the default and uses one thread. A C++ problem uses every
-    physical core with gfo.ParallelSettings(), or the cores it is given."""
+    physical core with gfo.ParallelSettings(), or the threads it is given."""
     result = gfo.pso(gfo.cpp_problems.Sphere(), -1.0, 1.0, d=2, **SMALL, **kwargs)
 
     assert result.diagnostics.threads == expected_threads
@@ -259,10 +252,10 @@ def test_parallel_must_be_parallel_settings() -> None:
 @pytest.mark.parametrize(
     "parallel_settings",
     [
-        gfo.ParallelSettings(cores=2, threads_per_worker=2),
-        gfo.ParallelSettings(cores=2, groups_per_worker=2),
+        gfo.ParallelSettings(workers=2),
+        gfo.ParallelSettings(groups_per_worker=2),
     ],
-    ids=["threads_per_worker", "groups_per_worker"],
+    ids=["workers", "groups_per_worker"],
 )
 def test_python_only_parallel_settings_with_a_cpp_problem_raise(
     parallel_settings: gfo.ParallelSettings,
@@ -270,6 +263,55 @@ def test_python_only_parallel_settings_with_a_cpp_problem_raise(
     problem = gfo.cpp_problems.Sphere()
     with pytest.raises(ValueError, match="only apply to Python objectives"):
         gfo.pso(problem, 0.0, 1.0, d=2, parallel=parallel_settings)
+
+
+@pytest.mark.parametrize(
+    ("parallel_settings", "is_cpp_problem", "vectorized", "expected"),
+    [
+        # Expected: workers, threads per worker, groups per worker.
+        (gfo.ParallelSettings(), False, True, (8, 1, 4)),
+        (gfo.ParallelSettings(workers=4), False, True, (4, 1, 4)),
+        (
+            gfo.ParallelSettings(workers=4, threads_per_worker=2),
+            False, True, (4, 2, 4),
+        ),
+        (gfo.ParallelSettings(threads_per_worker=2), False, True, (4, 2, 4)),
+        (
+            gfo.ParallelSettings(workers=1, threads_per_worker=8),
+            False, True, (1, 8, 0),
+        ),
+        (gfo.ParallelSettings(groups_per_worker=1), False, True, (8, 1, 1)),
+        (gfo.ParallelSettings(threads_per_worker=16), False, True, (1, 16, 0)),
+        (gfo.ParallelSettings(workers=1), False, True, (1, 1, 0)),
+        (gfo.ParallelSettings(), False, False, (8, 1, 0)),
+        (
+            gfo.ParallelSettings(workers=1, threads_per_worker=8),
+            False, False, (1, 8, 0),
+        ),
+        (gfo.ParallelSettings(), True, True, (1, 8, 0)),
+        (gfo.ParallelSettings(threads_per_worker=4), True, True, (1, 4, 0)),
+        (
+            gfo.ParallelSettings(workers=1, threads_per_worker=4),
+            True, True, (1, 4, 0),
+        ),
+    ],
+)
+def test_parallel_layout_on_eight_cores(
+    monkeypatch: pytest.MonkeyPatch,
+    parallel_settings: gfo.ParallelSettings,
+    is_cpp_problem: bool,
+    vectorized: bool,
+    expected: tuple[int, int, int],
+) -> None:
+    """Every documented setting resolves to the documented layout."""
+    monkeypatch.setattr("gfo.parallel_settings.count_physical_cores", lambda: 8)
+    layout = calc_parallel_layout(
+        parallel_settings, is_cpp_problem=is_cpp_problem, vectorized=vectorized
+    )
+
+    assert (
+        layout.workers, layout.threads_per_worker, layout.groups_per_worker
+    ) == expected
 
 
 def test_physical_cores_are_counted() -> None:

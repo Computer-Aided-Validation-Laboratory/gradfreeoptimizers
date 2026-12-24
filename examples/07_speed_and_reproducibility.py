@@ -52,7 +52,7 @@ def evaluate_point(point: np.ndarray) -> float:
 # Runs are serial unless they get ``parallel=``. Configure the parallel part
 # first: every physical core, or two of them.
 all_cores = gfo.ParallelSettings()
-two_cores = gfo.ParallelSettings(cores=2)
+two_cores = gfo.ParallelSettings(threads_per_worker=2)
 
 runs: dict[str, gfo.PSOResult] = {
     "C++, serial": gfo.pso(problem, problem.lo, problem.hi, **SETTINGS),

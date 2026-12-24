@@ -380,7 +380,7 @@ PYBIND11_MODULE(_pso, m){
     m.def("keep_freed_memory", &pso_workers::keep_freed_memory,
         "Worker process: reuse freed memory instead of returning it to the system (Linux only, does nothing elsewhere).");
     m.def("abort_worker_run", [](const py::buffer& memory){ pso_workers::abort_run(get_shared_bytes(memory)); },
-        py::arg("memory"), "Make every worker stop at its next particle.");
+        py::arg("memory"), "Make every worker stop at its next group.");
     m.def("collect_worker_run", [](const py::buffer& memory){ return pso_workers::collect_run(get_shared_bytes(memory)); },
         py::arg("memory"), "Main program: the result of a finished run.");
 

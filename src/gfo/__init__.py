@@ -9,27 +9,25 @@ Quick start::
     problem = gfo.problems.Rastrigin()
     result = gfo.pso(problem.evaluate, problem.lo, problem.hi, d=10)
 
-    # The same problem in C++: the whole run stays in C++.
-    cpp_problem = gfo.cpp_problems.Rastrigin()
-    result = gfo.pso(cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10)
+    print(result.best_val, result.best_pos)
 
-    # Serial by default. Configure the parallel part first, then pass it in:
-    # every physical core here (worth it for many particles or an expensive
-    # objective). Same result as the serial run.
-    parallel_settings = gfo.ParallelSettings()
+A run is serial by default. To use several cores, configure the parallel part
+first, then pass it in. The result is the same as the serial one::
+
+    parallel_settings = gfo.ParallelSettings()  # Every physical core.
     result = gfo.pso(
-        cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10,
+        problem.evaluate, problem.lo, problem.hi, d=10,
         parallel=parallel_settings,
     )
 
-    print(result.best_val, result.best_pos)
+This pays off for many particles or an expensive objective.
 
 Contents:
 
 - ``gfo.pso``: the particle swarm optimizer.
 - ``gfo.ParallelSettings``: how a run uses several cores.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
-- ``gfo.cpp_problems``: the same problems in C++.
+- ``gfo.cpp_problems``: the same problems in C++, passed to ``gfo.pso`` directly.
 - ``gfo.post``: plots and animations of saved optimizer runs. Import it with
   ``from gfo import post`` (it pulls in matplotlib).
 - ``gfo.PSOSettings``, ``gfo.PSOResult``, ``gfo.PSODiagnostics``: the C++

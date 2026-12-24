@@ -3,30 +3,12 @@
 A run is serial unless ``gfo.pso`` gets ``parallel=``. Configure the parallel
 part first, then hand it to the optimizer::
 
-    parallel_settings = gfo.ParallelSettings(cores=8)
+    parallel_settings = gfo.ParallelSettings(workers=8)
     result = gfo.pso(objective, lo, hi, d=10, parallel=parallel_settings)
 
-What the cores do depends on the objective:
-
-- A C++ problem (``gfo.cpp_problems``) runs on ``cores`` threads of one
-  process. Each thread moves and evaluates its share of the particles.
-- A Python objective runs one Python interpreter per worker process, because
-  one interpreter runs Python on only one core at a time. The ``cores`` are
-  split into ``cores / threads_per_worker`` worker processes:
-
-  - ``threads_per_worker = 1`` (the default): every core is a worker process
-    that moves, evaluates and remembers its own particles (see
-    gfo/workers.py). The fastest choice for most objectives.
-  - ``threads_per_worker = cores``: one process evaluates the whole swarm in
-    one Python call per iteration while ``cores`` C++ threads move the
-    particles.
-  - In between (nested, vectorized objectives only): fewer worker processes,
-    each moving its group of particles on several C++ threads and evaluating
-    it in one Python call. The same two-level scheme as the Riley rasterizer
-    (worker processes as its render groups). Every worker process holds its
-    own Python interpreter and copy of the objective, so fewer processes use
-    less memory. In the measurements so far (light objectives, up to 5000
-    particles) one thread per worker was always faster.
+A worker is a process with its own Python interpreter, because one interpreter
+runs Python on only one core at a time (see gfo/workers.py). Inside a worker,
+C++ threads can share the work of moving its particles.
 
 Every setting gives exactly the same run as a serial one with the same seed,
 as long as a point's value does not depend on the other points in the call.
@@ -54,28 +36,44 @@ WINDOWS_RECORD_HEADER_BYTES = 8
 class ParallelSettings:
     """How many cores a run uses, and how they share the work.
 
+    Cores used = ``workers`` * ``threads_per_worker``. On a machine with 8
+    physical cores:
+
+    ===============================================  =================
+    ``gfo.ParallelSettings(...)``                    workers x threads
+    ===============================================  =================
+    ``()``                                           8 x 1 (default)
+    ``(workers=4)``                                  4 x 1
+    ``(workers=4, threads_per_worker=2)``            4 x 2 (nested)
+    ``(workers=1, threads_per_worker=8)``            1 x 8 (threads only)
+    ===============================================  =================
+
+    Workers pay off for many particles or an expensive objective. For a small
+    swarm and a cheap objective, a serial run is faster.
+
+    With one worker, the run stays in the calling process: the threads move the
+    particles, and the objective is called on one core.
+
+    The built-in C++ problems (``gfo.cpp_problems``) always run in one process.
+    Only ``threads_per_worker`` applies to them, by default one thread per
+    physical core.
+
     Attributes
     ----------
-    cores : int, optional
-        Cores to use. Default: every physical core of the machine (a core
-        with two hardware threads counts once, see ``count_physical_cores``).
+    workers : int, optional
+        Processes that share the swarm. Default: the physical cores (see
+        ``count_physical_cores``) divided by ``threads_per_worker``, at least 1.
     threads_per_worker : int, optional
-        Python objectives only. C++ threads per worker process; ``cores``
-        must be a multiple of it. Default 1: every core runs its own worker
-        process, the fastest choice for most objectives. ``cores`` gives one
-        process whose threads move the whole swarm, which it evaluates in one
-        Python call per iteration. Values in between nest both (vectorized
-        objectives only): ``cores / threads_per_worker`` processes, each moving
-        its groups on ``threads_per_worker`` threads.
+        C++ threads that move the particles inside each worker. Default 1.
+        Several workers with several threads each need a vectorized objective.
     groups_per_worker : int, optional
-        Vectorized Python objectives with more than one worker only. The swarm
-        is split into ``workers * groups_per_worker`` groups, and a worker
-        evaluates one group per call. Default 4. More groups balance uneven
-        workers better and keep each call's arrays small, fewer groups mean
-        fewer calls.
+        Vectorized objectives with more than one worker only. The swarm is
+        split into ``workers * groups_per_worker`` groups, and each group is one
+        objective call. Default 4. More groups balance uneven workers better,
+        fewer groups mean fewer calls.
     """
 
-    cores: int | None = None
+    workers: int | None = None
     threads_per_worker: int | None = None
     groups_per_worker: int | None = None
 
@@ -86,10 +84,8 @@ class ParallelLayout:
 
     Attributes
     ----------
-    cores : int
-        Cores used in total.
     workers : int
-        Worker processes. 1 for a C++ problem and for threads only.
+        Worker processes. 1 means the run stays in the calling process.
     threads_per_worker : int
         C++ threads in every worker process.
     groups_per_worker : int
@@ -97,7 +93,6 @@ class ParallelLayout:
         not split (one process, or an objective that takes one point).
     """
 
-    cores: int
     workers: int
     threads_per_worker: int
     groups_per_worker: int
@@ -184,30 +179,29 @@ def calc_parallel_layout(
     settings : ParallelSettings
         What the user asked for.
     is_cpp_problem : bool
-        Whether the objective is a C++ problem (one process, threads only).
+        Whether the objective is a built-in C++ problem (one process only).
     vectorized : bool
         Whether a Python objective takes many points per call.
 
     Returns
     -------
     ParallelLayout
-        Cores, worker processes, threads per worker and groups per worker.
+        Worker processes, threads per worker and groups per worker.
 
     Raises
     ------
     TypeError
         If ``settings`` is not a ``gfo.ParallelSettings``.
     ValueError
-        If a value is not a positive integer, ``cores`` is not a multiple of
-        ``threads_per_worker``, or a setting does not apply to this objective
-        (nested parallelism needs a vectorized objective).
+        If a value is not a positive integer, or a setting does not apply to
+        this objective.
     """
     if not isinstance(settings, ParallelSettings):
         raise TypeError(
             "parallel must be a gfo.ParallelSettings, for example "
             f"parallel=gfo.ParallelSettings(), got {settings!r}"
         )
-    for label in ("cores", "threads_per_worker", "groups_per_worker"):
+    for label in ("workers", "threads_per_worker", "groups_per_worker"):
         value = getattr(settings, label)
         is_positive_integer: bool = (
             value is None
@@ -216,25 +210,21 @@ def calc_parallel_layout(
         if not is_positive_integer:
             raise ValueError(f"{label} must be an integer >= 1, got {value!r}")
 
-    cores: int = settings.cores or count_physical_cores()
     if is_cpp_problem:
-        is_python_only_setting: bool = (
-            settings.threads_per_worker is not None
-            or settings.groups_per_worker is not None
-        )
-        if is_python_only_setting:
+        has_several_workers: bool = settings.workers not in (None, 1)
+        if has_several_workers or settings.groups_per_worker is not None:
             raise ValueError(
-                "threads_per_worker and groups_per_worker only apply to Python "
-                "objectives. A C++ problem runs on `cores` threads."
+                "workers and groups_per_worker only apply to Python objectives. "
+                "A C++ problem runs in one process: set threads_per_worker."
             )
-        return ParallelLayout(cores, 1, cores, 0)
+        return ParallelLayout(
+            workers=1,
+            threads_per_worker=settings.threads_per_worker or count_physical_cores(),
+            groups_per_worker=0,
+        )
 
     threads: int = settings.threads_per_worker or DEFAULT_THREADS_PER_WORKER
-    if cores % threads:
-        raise ValueError(
-            f"cores ({cores}) must be a multiple of threads_per_worker ({threads})"
-        )
-    workers: int = cores // threads
+    workers: int = settings.workers or max(count_physical_cores() // threads, 1)
     is_nested: bool = workers > 1 and threads > 1
     if is_nested and not vectorized:
         raise ValueError(
@@ -249,4 +239,8 @@ def calc_parallel_layout(
             "than one worker process"
         )
     groups: int = settings.groups_per_worker or DEFAULT_GROUPS_PER_WORKER
-    return ParallelLayout(cores, workers, threads, groups if uses_groups else 0)
+    return ParallelLayout(
+        workers=workers,
+        threads_per_worker=threads,
+        groups_per_worker=groups if uses_groups else 0,
+    )

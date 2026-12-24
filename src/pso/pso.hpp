@@ -431,9 +431,10 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
 
         if constexpr (!Batch){
             //Particles are independent within an iteration, so they are evaluated in parallel.
-            //Static scheduling is being used here for some more robustness.
+            //Static scheduling is being used here for some more robustness. Each thread gets one block of neighbouring particles,
+            //because neighbours share cache lines.
             double update_acc {0.0}, objective_acc {0.0};
-            #pragma omp parallel for schedule(static, 1) num_threads(threads) if(threads > 1) reduction(+:update_acc, objective_acc)
+            #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1) reduction(+:update_acc, objective_acc)
             for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
                 double* x {&xphys[particle_idx * ndims]};
                 if(print_diagnostics){
@@ -460,7 +461,7 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
         }
         else{
             //Move every particle in parallel, then hand the whole swarm to the batch objective in one call.
-            #pragma omp parallel for schedule(static, 1) num_threads(threads) if(threads > 1)
+            #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
             for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
                 update_particle(swarm_state, particle_idx, iteration, settings, search_lo, search_hi, &xphys[particle_idx * ndims]);
             }
