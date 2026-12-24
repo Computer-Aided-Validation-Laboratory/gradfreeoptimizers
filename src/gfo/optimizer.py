@@ -31,6 +31,7 @@ from gfo.constants.pso_defaults import (
     DEFAULT_PARTICLES,
     DEFAULT_SEED,
 )
+from gfo.inertia_settings import InertiaSettings, build_cpp_inertia
 from gfo.parallel_settings import (
     ParallelLayout,
     ParallelSettings,
@@ -81,7 +82,7 @@ def pso(
     d: int | None = None,
     n_particles: int = DEFAULT_PARTICLES,
     iterations: int = DEFAULT_ITERATIONS,
-    inertia: float = DEFAULT_INERTIA,
+    inertia: float | InertiaSettings = DEFAULT_INERTIA,
     acceleration1: float = DEFAULT_ACCELERATION,
     acceleration2: float = DEFAULT_ACCELERATION,
     max_velocity_rate: float = DEFAULT_MAX_VELOCITY_RATE,
@@ -126,9 +127,18 @@ def pso(
         Swarm size.
     iterations : int
         Self explanatory.
-    inertia, acceleration1, acceleration2 : float
-        Inertia, cognitive and social coefficients (defaults: Clerc-Kennedy
-        constriction values).
+    inertia : float or InertiaSettings
+        Inertia weight, the factor on a particle's previous velocity. A number
+        keeps it constant (default: the Clerc-Kennedy constriction value). To
+        change it during the run, configure a method before the call::
+
+            inertia_settings = gfo.InertiaSettings("linear", w_start=0.9)
+            gfo.pso(objective, lo, hi, d=10, inertia=inertia_settings)
+
+        See ``gfo.InertiaSettings`` for all methods.
+    acceleration1, acceleration2 : float
+        Cognitive and social coefficients (defaults: Clerc-Kennedy constriction
+        values).
     max_velocity_rate : float
         Velocity clamp as a fraction of the domain width. This is important to
         specify properly otherwise the swarm can blow up very quickly!
@@ -191,13 +201,17 @@ def pso(
     gfo.PSOResult
         ``best_pos`` (shape (d,), physical coordinates), ``best_val``,
         ``loss_history`` (shape (iterations,), global best after every
-        iteration), ``evaluations`` and ``diagnostics`` (timings in seconds).
+        iteration), ``inertia_history`` (shape (iterations,), inertia weight of
+        every iteration, NaN for iteration 0, which has no velocity update; None
+        if every particle has its own weight), ``evaluations`` and
+        ``diagnostics`` (timings in seconds).
 
     Raises
     ------
     TypeError
-        If ``objective`` is neither callable nor a C++ problem, or a Python
-        objective returns something that is not numbers.
+        If ``objective`` is neither callable nor a C++ problem, a Python
+        objective returns something that is not numbers, or ``inertia`` is
+        neither a number nor a ``gfo.InertiaSettings``.
     ValueError
         If a setting is invalid, the bounds do not match ``d``, ``lo >= hi``
         in some dimension, or a vectorized objective returns the wrong number
@@ -276,7 +290,7 @@ def pso(
     settings.diagnostics_interval = validate_integer(
         diagnostics_interval, "diagnostics_interval", minimum=0
     )
-    settings.inertia = float(inertia)
+    settings.inertia = build_cpp_inertia(inertia)
     settings.acceleration1 = float(acceleration1)
     settings.acceleration2 = float(acceleration2)
     settings.max_velocity_rate = float(max_velocity_rate)

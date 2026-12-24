@@ -132,7 +132,7 @@ def run_reference_pso(
     n_particles: int,
     iterations: int,
     seed: int,
-    inertia: float,
+    inertia: float | Callable[[int, np.ndarray], np.ndarray],
     acceleration1: float,
     acceleration2: float,
     max_velocity_rate: float,
@@ -146,7 +146,11 @@ def run_reference_pso(
         Vectorized objective, points of shape (n, d) -> (n,) values.
     lo, hi : float or list of float
         Bounds, a scalar or one per dimension.
-    d, n_particles, iterations, seed, inertia, acceleration1, acceleration2,
+    inertia : float or callable
+        A constant weight, or a function that is called with the iteration and
+        the values of all iterations before it, shape (iteration, n), and
+        returns the weight of every particle, shape (n,).
+    d, n_particles, iterations, seed, acceleration1, acceleration2,
     max_velocity_rate, initial_velocity_rate
         The gfo.pso settings of the same names.
 
@@ -196,8 +200,13 @@ def run_reference_pso(
 
         # Iteration 0 is a burn in: no velocity update, the clamp still runs.
         if ii != 0:
+            weight: float | np.ndarray = (
+                inertia(ii, values[:ii])[:, np.newaxis]
+                if callable(inertia)
+                else inertia
+            )
             vel = (
-                inertia * vel
+                weight * vel
                 + acceleration1 * r1 * cognitive
                 + acceleration2 * r2 * social
             )
