@@ -411,7 +411,7 @@ DIFFICULT_OBJECTIVES: dict[str, Callable[[np.ndarray], np.ndarray]] = {
 WEIGHT_RANGES = {
     "success_rate": (0.0, 1.0),
     "global_best": (0.1, 1.1),
-    "iteration_fitness": (0.0, 1.1),
+    "iteration_fitness": (0.35, 0.75),
     "rank": (0.4, 0.9),
 }
 
@@ -469,6 +469,17 @@ def test_smallest_runs(method: str, changes: dict[str, int]) -> None:
 
 
 #### THE INTERFACE ####
+
+
+def test_settings_without_a_method_give_the_default_run() -> None:
+    problem = gfo.cpp_problems.Sphere()
+    bounds: dict[str, float] = {"lo": -5.0, "hi": 5.0}
+    default = gfo.pso(problem, **bounds, d=3, iterations=20)
+    empty = gfo.pso(
+        problem, **bounds, d=3, iterations=20, inertia=gfo.InertiaSettings()
+    )
+    np.testing.assert_array_equal(empty.loss_history, default.loss_history)
+    np.testing.assert_array_equal(empty.best_pos, default.best_pos)
 
 
 def test_a_number_is_a_constant_weight() -> None:

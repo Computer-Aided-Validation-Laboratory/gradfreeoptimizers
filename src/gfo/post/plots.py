@@ -2,8 +2,9 @@
 
 Which figures a run can have depends on its dimension d:
 
-- any d: loss curve (needs only ``loss.csv``), space-time plot (every
-  coordinate against iteration, one panel per dimension, d <= 12).
+- any d: loss curve (needs only ``loss.csv``), inertia weight curve (needs only
+  the result of ``gfo.pso``), space-time plot (every coordinate against
+  iteration, one panel per dimension, d <= 12).
 - d = 1: explored landscape (every sampled point), animated swarm on the
   landscape.
 - d = 2: trajectories, loss contours, animated swarm, animated 3D landscape.
@@ -44,6 +45,7 @@ SHORT_LABELS = ("x", "y", "z")
 
 LOSS_LABEL = "Loss $f$"
 BEST_LOSS_LABEL = "Global best loss $f$"
+INERTIA_LABEL = "Inertia weight $w$"
 LANDSCAPE_CMAP = "viridis"
 ITERATION_CMAP = "plasma"
 
@@ -262,6 +264,52 @@ def plot_loss_curve(loss: OptimizerLoss) -> Figure:
     ax.set_title("Optimizer Convergence")
     ax.set_xlabel("Iteration")
     ax.set_ylabel(BEST_LOSS_LABEL)
+    ax.grid(alpha=0.3)
+    return fig
+
+
+def plot_inertia_curve(inertia_history: np.ndarray | None) -> Figure:
+    """Plot the inertia weight against iteration (any dimension).
+
+    It takes the result of a run directly, no saved files are needed::
+
+        fig = post.plot_inertia_curve(result.inertia_history)
+
+    Inputs
+    ------
+    inertia_history : np.ndarray
+        Inertia weight of every iteration, shape (iterations,). Iteration 0 has
+        none and is left out.
+
+    Returns
+    -------
+    Figure
+        The curve, not saved or shown yet.
+
+    Raises
+    ------
+    ValueError
+        If the history is None (``iteration_fitness`` and ``rank`` give every
+        particle its own inertia weight), not one-dimensional, or shorter than
+        2 iterations.
+    """
+    if inertia_history is None:
+        raise ValueError(
+            "This run has no single inertia curve: with the methods "
+            "'iteration_fitness' and 'rank' every particle has its own inertia weight"
+        )
+    history: np.ndarray = np.asarray(inertia_history, dtype=float)
+    if history.ndim != 1 or len(history) < 2:
+        raise ValueError(
+            "inertia_history must have shape (iterations,) with at least 2 "
+            f"iterations, got {history.shape}"
+        )
+
+    fig, ax = plt.subplots(figsize=(7, 4.5), layout="constrained")
+    ax.plot(np.arange(1, len(history)), history[1:], color="tab:blue", linewidth=1.8)
+    ax.set_title("Inertia Weight")
+    ax.set_xlabel("Iteration")
+    ax.set_ylabel(INERTIA_LABEL)
     ax.grid(alpha=0.3)
     return fig
 

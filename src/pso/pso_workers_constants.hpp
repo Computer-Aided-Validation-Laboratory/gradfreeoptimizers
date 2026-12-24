@@ -23,6 +23,12 @@ namespace pso_workers {
 //therefore kept on different lines. 64 bytes on every current x86 and most ARM processors.
 inline constexpr size_t CACHE_LINE_BYTES {64};
 
+//Round a number of doubles up to whole cache lines.
+constexpr size_t round_to_cache_line(size_t doubles){
+    constexpr size_t per_line {CACHE_LINE_BYTES / sizeof(double)};
+    return (doubles + per_line - 1) / per_line * per_line;
+}
+
 //A worker that finished its particles waits for the others in three steps:
 //  1. SPIN_ROUNDS checks in a tight loop. Reacts fastest, but keeps the core busy.
 //  2. YIELD_ROUNDS checks that offer the core to other programs in between.

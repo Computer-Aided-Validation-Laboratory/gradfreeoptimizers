@@ -42,7 +42,8 @@ class InertiaSettings:
 
     ``method`` picks the rule, and the other settings belong to it. Leave a
     setting out to use the method's default. A setting that the method does not
-    use is an error.
+    use is an error. ``gfo.InertiaSettings()`` is the constant default, the same
+    as not using ``inertia=`` at all.
 
     Weights that follow a fixed curve over the run:
 
@@ -53,8 +54,8 @@ class InertiaSettings:
     ``linear``                 ``w_start`` (0.9), ``w_end`` (0.4)
     ``exponential_1``          ``w_start`` (0.9), ``w_end`` (0.4)
     ``exponential_2``          ``w_start`` (0.9), ``w_end`` (0.4)
-    ``exponential_regulated``  ``w_max`` (0.95), ``w_min`` (0.4),
-                               ``d1`` (0.2), ``d2`` (7)
+    ``exponential_regulated``  ``w_max`` (0.9), ``w_min`` (0.4),
+                               ``d1`` (0.15), ``d2`` (1)
     ``logarithmic``            ``w_start`` (0.9), ``w_end`` (0.4)
     ``oscillating``            ``w_max`` (0.9), ``w_min`` (0.4), ``k`` (7),
                                ``oscillating_fraction`` (0.75)
@@ -77,7 +78,8 @@ class InertiaSettings:
     =========================  ==============================================
     ``success_rate``           ``w_max`` (1), ``w_min`` (0)
     ``global_best``            ``offset`` (1.1)
-    ``iteration_fitness``      ``w_initial`` (1), ``alpha`` (1), ``beta`` (0.1)
+    ``iteration_fitness``      ``w_initial`` (0.65), ``alpha`` (0.3),
+                               ``beta`` (0.1)
     ``rank``                   ``w_max`` (0.9), ``w_min`` (0.4)
     =========================  ==============================================
 
@@ -90,7 +92,7 @@ class InertiaSettings:
     Attributes
     ----------
     method : str
-        Name of the method, see the tables.
+        Name of the method, see the tables (default ``"constant"``).
     weight : float, optional
         The constant weight.
     w_start, w_end : float, optional
@@ -114,7 +116,7 @@ class InertiaSettings:
         weight, and how much a gathered swarm raises it.
     """
 
-    method: InertiaMethod
+    method: InertiaMethod = "constant"
     weight: float | None = None
     w_start: float | None = None
     w_end: float | None = None
