@@ -8,8 +8,7 @@ and pso_detail::first_draw. These tests check, from the bottom up:
 2. The engine's stream is exactly wyrand, at any position, and its doubles
    are uniform on [0, 1).
 3. A whole run is recreated bit for bit by reference_engine.py, a pure-Python
-   version of the engine, from the seed alone. This replaces the retired
-   ground truth (tests/gold/archive/).
+   version of the engine, from the seed alone.
 4. A particle's random numbers do not depend on the swarm size, and a run
    does not depend on earlier runs, the process or the thread count.
 """

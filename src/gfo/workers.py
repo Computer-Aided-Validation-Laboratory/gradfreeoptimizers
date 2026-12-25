@@ -1,40 +1,34 @@
-"""Worker processes that evaluate a Python objective on several cores.
+"""Runs a Python objective on several cores, using worker processes.
 
-One Python interpreter runs Python code on only one core at a time (the GIL).
-So a Python objective can only use several cores if every core has its own
-interpreter, that is its own process: a worker.
+A Python interpreter runs Python code on only one core at a time, because of
+its global interpreter lock (GIL). To evaluate a Python objective on several
+cores, this module starts several processes, the workers, each with its own
+interpreter.
 
-How a run works:
+The swarm is stored in shared memory, which all processes can access directly.
+A run has these steps:
 
-1. The main program creates one block of shared memory, and C++ writes the
-   settings and the starting population into it. Every worker gets the name
-   of the block and a pickled copy of the objective.
-2. Every worker attaches to the block and runs the algorithm's loop on it in
-   C++. It takes the next free group of points, updates them, evaluates them
-   with its copy of the objective and stores the results, until no group is
-   left. A shared counter hands out the groups, so a fast worker just takes
-   more of them. At the end of an iteration the workers wait for each other,
-   and the last one to arrive does the part that needs every result.
-3. When every worker has answered, the main program reads the result from the
-   block.
+1. The main program allocates the shared memory, and C++ writes the settings and
+   the initial swarm to it. Every worker gets the name of the memory and a copy
+   of the objective.
+2. Every worker runs the optimization loop in C++. It takes a group of
+   particles, moves them, evaluates them with its copy of the objective and
+   stores the values, until no particles are left in this iteration. The last
+   worker to finish updates the global best, and all continue with the next
+   iteration.
+3. The main program waits for all workers and reads the result from the shared
+   memory.
 
-A worker may also move the points of its group on several C++ threads
-(nested parallelism, ``threads_per_worker``). The objective call stays on the
-worker's own thread, because a process has one Python interpreter.
+The C++ part is in src/pso/pso_workers.hpp, which also explains how the workers
+are synchronized. At the moment only the particle swarm optimizer uses workers.
 
-Only the block's name, the objective and the answers travel between processes:
-the population stays in the shared block. The processes stay alive between
-runs (one pool per number of workers), so only the first run pays for
-starting them.
+Processes are kept alive and reused, in one pool per number of workers, so only
+the first run has to wait for them to start.
 
-The objective is sent as code, with everything it uses (cloudpickle), and the
-workers never import the user's script. So a script needs no
-``if __name__ == "__main__":``, and lambdas work too. An objective defined in the
-script must not use something that cannot be copied, like an open file. If it
-does, move it to its own module: the workers import that.
-
-At the moment only the particle swarm optimizer runs on workers: the loop of
-step 2 is ``pso_workers::run_worker`` in src/pso/pso_workers.hpp.
+The objective is copied with cloudpickle, including the variables and functions
+it uses. This also works for lambdas, and scripts do not need an
+``if __name__ == "__main__":`` guard. Objects that cannot be copied, like open
+files, must be created in a separate module that the objective imports.
 """
 
 import atexit
@@ -62,77 +56,71 @@ from gfo.constants.worker_constants import (
 )
 
 Objective = Callable[[np.ndarray], float] | Callable[[np.ndarray], np.ndarray]
-# What a worker sends back when it is done with a run: None if all went well, else
-# (error, traceback). Not the result of the run: the workers write that into the
-# shared memory, and the main program reads it there (collect_worker_run).
+# Message of a worker after a run: None if it succeeded, otherwise the error and its
+# traceback. The result of the run is in the shared memory.
 Answer = tuple[BaseException, str] | None
 
 
 class WorkerError(Exception):
-    """The traceback of an error raised inside a worker process.
+    """Contains the traceback of an error that was raised in a worker process.
 
-    Attached as the cause of the error the main program raises, so the user
-    sees where in their objective the error happened.
+    It is set as the cause of the error that the main program raises, so the
+    user sees where in the objective the error happened.
     """
 
 
 def run_worker_process(connection: Connection) -> None:
-    """Entry point of a worker process: take part in every run it is sent.
+    """Main function of a worker process.
 
-    The process waits for a message from the main program, takes part in that
-    run, answers, and waits for the next one. It ends when the main program
-    closes the connection (or exits).
+    Waits for a run from the main program, takes part in it, reports back and
+    waits for the next run. Ends when the main program closes the connection.
 
-    A message is ``(name of the shared memory block, pickled objective, whether
-    the objective is vectorized)``. The answer is ``None`` if the run finished
-    or was stopped by someone else, or ``(error, traceback text)`` if this
-    worker failed. A failing worker first marks the run as aborted in the
-    shared block, so the other workers stop instead of waiting for it.
+    The main program sends a tuple ``(name of the shared memory, pickled
+    objective, vectorized)``. The worker answers with an ``Answer``. If a worker
+    fails, it first marks the run as aborted in the shared memory, so that the
+    other workers stop as well.
 
     Inputs
     ------
     connection : Connection
         This worker's end of the pipe to the main program.
     """
-    # Ctrl+C reaches every process. Only the main program reacts to it: it tells the
-    # workers to stop through the shared memory.
+    # Ctrl+C is sent to all processes. Ignore it here: the main program handles it and
+    # stops the workers through the shared memory.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    # Reuse the memory of numpy's temporary arrays between calls (Linux only).
+    # Speeds up objectives with large temporary arrays (only has an effect on Linux).
     _pso.keep_freed_memory()
 
     while True:
-        # 1. Wait for the next run. Sleeps until a message arrives, so an idle worker
-        #    uses no CPU. An error means the main program closed the pipe or is gone.
+        # 1. Wait for the next run. An error means that the main program has closed the
+        #    connection or has ended.
         try:
             name, payload, vectorized = connection.recv()
         except (EOFError, OSError):
             return
 
-        # 2. Attach to the shared memory of this run. Nothing is copied: every worker
-        #    sees the same swarm.
+        # 2. Open the shared memory of the run.
         memory = SharedMemory(name=name)
         answer: Answer = None
         try:
-            # 3. Rebuild the user's objective in this process. If that fails, stop the
-            #    other workers, or they would wait for this one forever.
+            # 3. Unpickle the objective. If this fails, stop the other workers, which
+            #    would otherwise wait for this one forever.
             try:
                 objective: Objective = pickle.loads(payload)
             except Exception:
                 _pso.abort_worker_run(memory.buf)
                 raise
-            # 4. The whole PSO loop, in C++ (run_worker in src/pso/pso_workers.hpp).
-            #    Returns when the run is finished or aborted. If the objective raises,
-            #    it stops the other workers itself.
+            # 4. Run the optimization loop in C++, until the run is finished or aborted.
+            #    If the objective raises an error, C++ stops the other workers.
             _pso.run_worker(memory.buf, objective, vectorized)
         except Exception as exc:
-            # Keep the error for the main program. This process stays alive.
+            # Report the error to the main program, and stay available for further runs.
             answer = (exc, traceback.format_exc())
         finally:
             memory.close()
 
-        # 5. Tell the main program how it went. The result itself is already in the
-        #    shared memory. Some errors cannot be rebuilt from their pickled form:
-        #    try it here, and send only the text of those.
+        # 5. Report back. Some exceptions can be pickled but not unpickled, so test both
+        #    here and send a RuntimeError with the same text for those.
         try:
             report: bytes = cloudpickle.dumps(answer)
             pickle.loads(report)
@@ -142,12 +130,12 @@ def run_worker_process(connection: Connection) -> None:
 
 
 class WorkerPool:
-    """A fixed number of worker processes that wait for runs.
+    """A fixed number of worker processes that can be used for many runs.
 
     Attributes
     ----------
     connections : list of Connection
-        The main program's end of the pipe to every worker.
+        Connection to each worker (the main program's end of the pipe).
     processes : list of SpawnProcess
         The worker processes, in the same order.
     """
@@ -155,16 +143,17 @@ class WorkerPool:
     __slots__ = ("connections", "processes")
 
     def __init__(self, n_workers: int) -> None:
-        """Start ``n_workers`` processes, each waiting for its first run."""
-        # "spawn" starts every process with a fresh interpreter on every
-        # system. Forking would copy the main program's threads and locks.
+        """Start ``n_workers`` processes."""
+        # "spawn" starts a new interpreter for every process. The alternative, "fork",
+        # copies the main program including its locks, which can cause deadlocks.
         context = get_context("spawn")
         self.connections: list[Connection] = []
         self.processes: list[SpawnProcess] = []
 
-        # A new process imports the user's script again, unless there is none to find.
-        # The workers don't need it (the objective is sent as code), so hide it while
-        # they start. Scripts then need no ``if __name__ == "__main__":``.
+        # multiprocessing normally imports the user's script in every new process, which
+        # would run the script again. The workers do not need it, because the objective
+        # is sent to them, so replace the main module with an empty one while they
+        # start.
         script = sys.modules["__main__"]
         sys.modules["__main__"] = ModuleType("__main__")
         try:
@@ -174,6 +163,8 @@ class WorkerPool:
                     target=run_worker_process, args=(theirs,), daemon=True
                 )
                 process.start()
+                # Only the worker uses this end. Closing it here lets both sides notice
+                # when the other one is gone.
                 theirs.close()
                 self.connections.append(ours)
                 self.processes.append(process)
@@ -192,29 +183,28 @@ class WorkerPool:
         *,
         vectorized: bool,
     ) -> _pso.PSOResult:
-        """Run one particle swarm optimization on every worker of the pool.
+        """Run one particle swarm optimization on all workers of the pool.
 
-        Creates the shared memory block, lets C++ write the settings and the
-        starting swarm into it, sends every worker the run, waits for all of
-        them and reads the result. The block is removed afterwards, also
-        after an error.
+        Allocates the shared memory, sends the run to the workers, waits for
+        them and reads the result. The shared memory is always freed, and after
+        an error the pool is closed.
 
         Inputs
         ------
         objective : callable
-            The user's objective. Every worker gets a pickled copy.
+            Objective to minimize. Every worker gets a copy.
         d : int
             Number of dimensions.
         lo, hi : list of float
             Bounds, one entry per dimension.
         settings : _pso.PSOSettings
-            Checked algorithm settings (particles, iterations, seed, ...).
+            Settings of the run.
         points_per_group : int
-            Particles a worker takes, moves and evaluates at once.
+            Number of particles a worker takes at once.
         threads_per_worker : int
-            C++ threads that move a group's particles in every worker.
+            Number of C++ threads that move the particles in each worker.
         vectorized : bool
-            Whether the objective takes all points of a group in one call.
+            Whether the objective takes many points per call.
 
         Returns
         -------
@@ -224,15 +214,15 @@ class WorkerPool:
         Raises
         ------
         Exception
-            Whatever the objective raised in a worker, with the worker's
-            traceback as its cause, or a RuntimeError if a worker died.
+            The error raised by the objective, with the worker's traceback as its
+            cause, or a RuntimeError if a worker process ended unexpectedly.
         """
         payload: bytes = cloudpickle.dumps(objective)
         n_workers: int = len(self.processes)
         size: int = _pso.worker_memory_size(settings, d, n_workers)
         memory = SharedMemory(create=True, size=size)
         try:
-            # In C++: prepare_run in src/pso/pso_workers.hpp.
+            # Calls prepare_run in src/pso/pso_workers.hpp.
             _pso.prepare_worker_run(
                 memory.buf,
                 d,
@@ -244,58 +234,50 @@ class WorkerPool:
                 points_per_group,
             )
             try:
-                # This starts the run: every worker is waiting for this message in
-                # run_worker_process, and then calls _pso.run_worker, the PSO loop.
+                # Start the run: the workers are waiting for this message in
+                # run_worker_process.
                 for connection in self.connections:
                     connection.send((memory.name, payload, vectorized))
                 self.wait_for_workers(memory)
             except BaseException:
-                # Workers may still be in this run, or their answers unread, so
-                # these processes cannot be used again.
+                # Some workers may still be busy or have unread answers, so the pool
+                # cannot be used for another run.
                 _pso.abort_worker_run(memory.buf)
                 self.close()
                 raise
-            # In C++: collect_run in src/pso/pso_workers.hpp.
+            # Calls collect_run in src/pso/pso_workers.hpp.
             return _pso.collect_worker_run(memory.buf)
         finally:
             memory.close()
             memory.unlink()
 
     def wait_for_workers(self, memory: SharedMemory) -> None:
-        """Wait until every worker has answered, and stop them all on an error.
+        """Wait until all workers have answered, and stop them after an error.
 
-        The main program watches two things per worker at once: its pipe (the
-        answer) and its process (which signals when the process dies). It
-        reacts to whatever happens first:
-
-        - An answer ``None``: the worker is done.
-        - An error answer or a dead process: the run is marked as aborted in
-          the shared block, so the other workers stop at their next group,
-          and their answers are collected.
-        - Ctrl+C: the same as an error.
-
-        After an abort, a worker inside a long objective call may not answer
-        for a while. The main program then waits ``ABORT_ANSWER_TIMEOUT_S``
-        for the next answer, and gives up on the rest if none comes. Then the
-        first error is raised, and ``run_pso`` closes the pool.
+        An error is an answer that contains one, a worker process that has
+        ended, or Ctrl+C. After the first error the run is marked as aborted, so
+        the other workers stop before their next group, and their answers are
+        collected. A worker in a long call of the objective cannot react, so the
+        remaining workers are given up if no answer arrives within
+        ``ABORT_ANSWER_TIMEOUT_S`` seconds.
 
         Inputs
         ------
         memory : SharedMemory
-            The block of the run, needed to mark the run as aborted.
+            Shared memory of the run.
 
         Raises
         ------
         BaseException
-            The first error: the objective's error, a RuntimeError for a dead
-            worker, or KeyboardInterrupt.
+            The first error: the one raised by the objective, a RuntimeError if
+            a worker process ended, or KeyboardInterrupt.
         """
-        # Pipe -> process of every worker that has not answered yet.
+        # Workers that have not answered yet, as connection -> process.
         waiting = dict(zip(self.connections, self.processes, strict=True))
         error: BaseException | None = None
         while waiting:
-            # 1. Sleep until an answer arrives or a process dies (its sentinel). Without
-            #    an error, wait as long as the run takes.
+            # 1. Wait until an answer arrives or a process ends (which sets its
+            #    sentinel). There is no time limit unless an error has occurred.
             timeout: float | None = None if error is None else ABORT_ANSWER_TIMEOUT_S
             try:
                 sentinels = [process.sentinel for process in waiting.values()]
@@ -304,18 +286,17 @@ class WorkerPool:
                 error = exc
                 _pso.abort_worker_run(memory.buf)
                 continue
-            # No answer in time after an error: the rest are inside a long objective
-            # call. Give up on them.
+            # Time limit reached after an error: give up on the remaining workers.
             if not ready:
                 break
 
-            # 2. Something happened. Look at every worker that has not answered yet.
+            # 2. Check every worker that has not answered yet.
             for connection, process in list(waiting.items()):
                 failure: BaseException | None = None
                 answer: Answer = None
                 is_dead: bool = False
-                # A dead worker's pipe raises: on Linux EOFError in recv(), on
-                # Windows BrokenPipeError (an OSError) already in poll().
+                # The connection of an ended process raises EOFError in recv_bytes on
+                # Linux, and BrokenPipeError (an OSError) in poll on Windows.
                 try:
                     has_answer: bool = connection.poll()
                     if has_answer:
@@ -325,11 +306,11 @@ class WorkerPool:
                 except (EOFError, OSError):
                     has_answer = False
                     is_dead = True
-                # Still working on the run.
+                # Still running.
                 if not has_answer and not is_dead:
                     continue
                 if is_dead:
-                    # The pipe can close just before the exit code is known.
+                    # The exit code may only be available a moment later.
                     process.join(PROCESS_EXIT_TIMEOUT_S)
                     failure = RuntimeError(
                         f"A worker process died (exit code {process.exitcode}). "
@@ -337,11 +318,12 @@ class WorkerPool:
                         "system ran out of memory."
                     )
                 elif answer is not None:
-                    # The objective's error, with the worker's traceback as its cause.
+                    # Error in the objective: attach the worker's traceback as its
+                    # cause.
                     failure = answer[0]
                     failure.__cause__ = WorkerError(answer[1])
-                # 3. This worker is done. If it failed, stop the others and keep the
-                #    first error: later ones are often caused by it.
+                # 3. This worker is done. After a failure stop the others. Only the
+                #    first error is kept, because it often causes the later ones.
                 del waiting[connection]
                 if failure is not None:
                     _pso.abort_worker_run(memory.buf)
@@ -350,11 +332,9 @@ class WorkerPool:
             raise error
 
     def close(self) -> None:
-        """Stop the worker processes and forget this pool.
+        """Stop the worker processes and remove the pool from ``WORKER_POOLS``.
 
-        Closing the pipes ends the workers' wait for the next run, and every
-        process is also terminated in case it is stuck. A process that has
-        not exited after ``PROCESS_EXIT_TIMEOUT_S`` is left to the system.
+        Waits up to ``PROCESS_EXIT_TIMEOUT_S`` seconds for each process to end.
         """
         for connection in self.connections:
             connection.close()
@@ -364,19 +344,20 @@ class WorkerPool:
         WORKER_POOLS.pop(len(self.processes), None)
 
 
-# The live pool of every number of workers used so far. Kept between runs, so
-# only the first run with a given number of workers starts processes.
+# Running pools by number of workers. They are kept between runs, because starting
+# processes is slow.
 WORKER_POOLS: dict[int, WorkerPool] = {}
 
-# Runs share the worker processes, so only one run can use them at a time. A run
-# started from another thread waits for its turn.
+# A pool can only handle one run at a time. Runs started from several threads wait for
+# each other.
 RUN_LOCK = threading.Lock()
 
 
 def get_worker_pool(n_workers: int) -> WorkerPool:
-    """Get the pool with ``n_workers`` processes, starting it if needed.
+    """Return a pool with ``n_workers`` processes, starting it if necessary.
 
-    A pool with a dead worker is replaced."""
+    A pool in which a process has ended is replaced by a new one.
+    """
     pool: WorkerPool | None = WORKER_POOLS.get(n_workers)
     if pool is not None and not all(p.is_alive() for p in pool.processes):
         pool.close()
@@ -388,7 +369,7 @@ def get_worker_pool(n_workers: int) -> WorkerPool:
 
 
 def close_worker_pools() -> None:
-    """Stop every worker process. Runs automatically when Python exits."""
+    """Stop all worker processes. Called automatically when Python exits."""
     for pool in list(WORKER_POOLS.values()):
         pool.close()
 
@@ -410,29 +391,28 @@ def run_pso_with_workers(
 ) -> _pso.PSOResult:
     """Run one particle swarm optimization on ``n_workers`` processes.
 
-    A vectorized objective is called with a group of points: the swarm is
-    split into about ``n_workers * groups_per_worker`` equal groups, the last
-    one possibly smaller. An objective that takes one point is called once
-    per particle. The pool of ``n_workers`` processes is started on first use
-    and reused afterwards.
+    A vectorized objective is called with groups of points: the swarm is split
+    into about ``n_workers * groups_per_worker`` equal groups, and the last one
+    may be smaller. An objective that takes one point is called once per
+    particle.
 
     Inputs
     ------
     objective : callable
-        The user's objective. Anything cloudpickle can copy.
+        Objective to minimize. It must be possible to copy it with cloudpickle.
     d : int
         Number of dimensions.
     lo, hi : list of float
         Bounds, one entry per dimension.
     settings : _pso.PSOSettings
-        Checked algorithm settings.
+        Settings of the run.
     n_workers : int
-        Worker processes, at least 2 (one is a serial run).
+        Number of worker processes.
     threads_per_worker : int
-        C++ threads that move a group's particles in every worker, 1 unless
-        the objective is vectorized.
+        Number of C++ threads that move the particles in each worker. Must be 1
+        if the objective is not vectorized.
     groups_per_worker : int
-        Vectorized objectives only: groups per worker.
+        Number of groups per worker. Only used for vectorized objectives.
     vectorized : bool
         Whether the objective takes many points per call.
 

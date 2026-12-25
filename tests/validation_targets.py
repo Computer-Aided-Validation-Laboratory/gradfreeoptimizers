@@ -32,8 +32,8 @@ from enum import Enum
 class EAlgorithm(Enum):
     """Optimizer variants with measured validation targets."""
 
-    # Standard PSO, global best topology, Clerc-Kennedy coefficients: the
-    # original specklemimic algorithm (gfo.pso with its defaults).
+    # Standard PSO: global best topology and Clerc-Kennedy coefficients, the
+    # defaults of gfo.pso.
     STANDARD_GBEST = "standard_gbest"
 
 
@@ -168,9 +168,8 @@ class ValidationTargets:
 
 
 #### STANDARD PSO, GLOBAL BEST ####
-# Measured on 2026-11-18 with the v0.1 engine (seed_seq + mt19937_64 RNG).
-# Re-checked on 2026-12-04 with the wyrand engine: every target still passes
-# with the margins below unchanged.
+# Measured on 2026-11-18, still valid for the random number generator introduced on
+# 2026-12-04 (wyrand).
 STANDARD_GBEST_TARGETS = ValidationTargets(
     # Measured on 20 seeds: every case solved 19 or 20 times out of 20,
     # Griewank 2D 12 of 20 (a local minimum at 7.4e-3 next to the global
@@ -237,3 +236,20 @@ STANDARD_GBEST_TARGETS = ValidationTargets(
 VALIDATION_TARGETS: dict[EAlgorithm, ValidationTargets] = {
     EAlgorithm.STANDARD_GBEST: STANDARD_GBEST_TARGETS,
 }
+
+
+#### COMPREHENSIVE LEARNING (CLPSO) ####
+# A learning method, combined with a falling inertia weight as in its paper.
+# It is slower than the standard PSO on simple problems by design, so it is
+# only asked for what it is made for: problems with many minima.
+# Measured on 2026-12-25 on 40 seeds, 40 particles, 1500 iterations. Largest
+# error: Sphere 1.2e-13, Rastrigin 4.6e-6, Ackley 7.8e-6, Schwefel 2.0e-7.
+# The standard PSO with the same inertia weight and budget solves Rastrigin
+# once in 40 runs and Schwefel never.
+COMPREHENSIVE_ITERATIONS = 1500
+COMPREHENSIVE_SOLVED_CASES: tuple[SolvedCase, ...] = (
+    SolvedCase("Sphere", 10, 1e-10, 10),
+    SolvedCase("Rastrigin", 10, 1e-4, 9),
+    SolvedCase("Ackley", 10, 1e-4, 10),
+    SolvedCase("Schwefel", 10, 1e-5, 9),
+)
