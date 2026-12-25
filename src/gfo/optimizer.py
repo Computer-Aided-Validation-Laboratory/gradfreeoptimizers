@@ -1,66 +1,44 @@
-"""
-optimizer.py
-Python interface to the C++ particle swarm optimizer.
+"""Python interface of the C++ particle swarm optimizer.
 
-``gfo.pso`` picks the evaluation mode from the objective it is given:
+``gfo.pso`` accepts three kinds of objectives:
 
-- A C++ example problem (``gfo.cpp_problems.Rastrigin()`` etc.): the whole
-  run, objective included, stays in C++ with the GIL released.
-- A Python callable: it is called once per iteration with the whole swarm,
-  points of shape (n, d), and returns the n values. The swarm update in
-  between runs in C++. With ``vectorized=False`` it takes a
-  single point of shape (d,) and is called once per particle.
+- Vectorized Python function (default): called once per iteration with all
+  points, shape (n, d), and returns the n values.
+- Python function of one point (``vectorized=False``): called once per
+  particle with a point of shape (d,).
+- Problem from ``gfo.cpp_problems``: evaluated in C++, without calling Python.
 
-``backend`` picks how the particle loop runs: serial (default) or on several
-threads (``EBackend.CPU_PARALLEL``, OpenMP; for a C++ problem the objective
-is evaluated in parallel too). For the same seed and settings every mode and
-backend visits exactly the same points.
+The algorithm itself always runs in C++. The kind of objective and the
+``parallel`` setting do not change the points that are visited, for the same
+seed and settings.
 """
 
 from collections.abc import Callable, Sequence
-from enum import Enum
 from pathlib import Path
 
 import numpy as np
 
 from gfo import _pso
+from gfo.constants.pso_defaults import (
+    DEFAULT_ACCELERATION,
+    DEFAULT_INERTIA,
+    DEFAULT_INITIAL_VELOCITY_RATE,
+    DEFAULT_ITERATIONS,
+    DEFAULT_MAX_VELOCITY_RATE,
+    DEFAULT_OPTIMIZER_DIR,
+    DEFAULT_PARTICLES,
+    DEFAULT_SEED,
+)
+from gfo.inertia_settings import InertiaSettings, build_cpp_inertia
+from gfo.learning_settings import LearningSettings, build_cpp_learning
+from gfo.parallel_settings import (
+    ParallelLayout,
+    ParallelSettings,
+    calc_parallel_layout,
+)
+from gfo.workers import run_pso_with_workers
 
-#### DEFAULTS ####
-# Inertia and accelerations are the Clerc-Kennedy constriction values.
-DEFAULT_PARTICLES = 20
-DEFAULT_ITERATIONS = 100
-DEFAULT_INERTIA = 0.729
-DEFAULT_ACCELERATION = 1.49445
-# Velocity clamp, as a fraction of the domain width (non-dimensionalized).
-DEFAULT_MAX_VELOCITY_RATE = 0.15
-# Initial velocities are uniform in +/- this fraction of the domain width.
-DEFAULT_INITIAL_VELOCITY_RATE = 0.02
-DEFAULT_SEED = 42
-DEFAULT_OPTIMIZER_DIR = "optimizer"
-
-
-
-class EBackend(Enum):
-    """How the particle loop runs.
-
-    SERIAL runs on one thread and is the default: the particle update is
-    cheap, so starting threads costs more than it saves unless evaluating the
-    swarm is expensive. CPU_PARALLEL runs the particle loop on several
-    threads (OpenMP), all cores unless ``threads`` says otherwise; it pays off
-    for expensive C++ objectives. Results never depend on the backend.
-    """
-
-    SERIAL = "serial"
-    CPU_PARALLEL = "cpu_parallel"
-
-
-# The matching C++ setting of every backend.
-CPP_BACKENDS: dict[EBackend, _pso.PSOBackend] = {
-    EBackend.SERIAL: _pso.PSOBackend.SERIAL,
-    EBackend.CPU_PARALLEL: _pso.PSOBackend.CPU_PARALLEL,
-}
-
-# Loading the C++ problems. This is done using the union operator.
+# The built-in C++ problems, as a union type that also works with isinstance.
 CppProblem = (
     _pso.problems.Sphere
     | _pso.problems.Ellipsoid
@@ -71,7 +49,7 @@ CppProblem = (
     | _pso.problems.Schwefel
 )
 
-# Specifying the bounds and objective types. Bounds can be a scalar, a sequence of floats.
+# A bound is one number for all dimensions, or one number per dimension.
 Bounds = float | Sequence[float] | np.ndarray
 BatchObjective = Callable[[np.ndarray], np.ndarray]
 PointObjective = Callable[[np.ndarray], float]
@@ -87,7 +65,7 @@ def validate_integer(value: int, label: str, minimum: int) -> int:
         If ``value`` is a bool, not a whole number, or below ``minimum``.
     """
 
-    # Raise required value errors if the type is not int.
+    # bool is a subclass of int in Python, so it has to be excluded explicitly.
     is_bool: bool = isinstance(value, bool)
     if is_bool or int(value) != value or value < minimum:
         raise ValueError(f"{label} must be an integer >= {minimum}, got {value!r}")
@@ -102,15 +80,15 @@ def pso(
     d: int | None = None,
     n_particles: int = DEFAULT_PARTICLES,
     iterations: int = DEFAULT_ITERATIONS,
-    inertia: float = DEFAULT_INERTIA,
+    inertia: float | InertiaSettings = DEFAULT_INERTIA,
+    learning: LearningSettings | None = None,
     acceleration1: float = DEFAULT_ACCELERATION,
     acceleration2: float = DEFAULT_ACCELERATION,
     max_velocity_rate: float = DEFAULT_MAX_VELOCITY_RATE,
     initial_velocity_rate: float = DEFAULT_INITIAL_VELOCITY_RATE,
     seed: int = DEFAULT_SEED,
     vectorized: bool = True,
-    backend: EBackend = EBackend.SERIAL,
-    threads: int | None = None,
+    parallel: ParallelSettings | None = None,
     verbose: bool = False,
     verbose_interval: int = 1,
     diagnostics: bool = False,
@@ -121,98 +99,132 @@ def pso(
     save_history: bool = False,
 ) -> _pso.PSOResult:
     """
-    Minimize ``objective`` with the C++ particle swarm optimizer.
+    Minimize ``objective`` with particle swarm optimization.
 
-    The problem is rescaled according to bounds and the search is in the unit hypercube [0, 1]^d : bounds and objective must use one consistent
-    system of units.
+    Internally the search space is scaled to the unit hypercube [0, 1]^d. The
+    objective always gets points in the units of ``lo`` and ``hi``.
 
     Inputs
     ------
     objective : callable or C++ problem
-        A C++ example problem (``gfo.cpp_problems.*``, runs fully in C++), or
-        a Python callable. By default the callable is vectorized: it gets
-        points of shape (n, d), one row per particle in physical coordinates,
-        and returns the n values, shape (n,). With ``vectorized=False`` it
-        gets one point of shape (d,) and returns a float. The points passed
-        to it are a fresh array every call.
+        Function to minimize. By default it is vectorized: it gets an array of
+        points, shape (n, d), one row per particle, and returns the n values,
+        shape (n,). With ``vectorized=False`` it gets one point, shape (d,), and
+        returns a float. The function may modify the array it gets. Problems
+        from ``gfo.cpp_problems`` are passed directly and run fully in C++.
     lo, hi : float or sequence of float
-        Lower and upper bounds. A scalar applies to every dimension, a
-        sequence has one entry per dimension. Every problem in
-        ``gfo.problems`` and ``gfo.cpp_problems`` has default bounds in its
-        ``lo`` and ``hi`` attributes.
+        Lower and upper bounds: one number for all dimensions, or one number
+        per dimension. The example problems have default bounds in their ``lo``
+        and ``hi`` attributes.
     d : int, optional
-        Number of dimensions. Needed when both bounds are scalars, otherwise
-        inferred from the bounds.
+        Number of dimensions. Can be omitted if ``lo`` or ``hi`` has one number
+        per dimension.
     n_particles : int
-        Swarm size.
+        Number of particles.
     iterations : int
-        Self explanatory.
-    inertia, acceleration1, acceleration2 : float
-        Inertia, cognitive and social coefficients (defaults: Clerc-Kennedy
-        constriction values).
+        Number of iterations. Each one evaluates every particle once.
+    inertia : float or InertiaSettings
+        Inertia weight, the factor on a particle's previous velocity. A number
+        gives a constant weight (default: 0.729, the constriction value of Clerc
+        and Kennedy). Other methods vary it during the run, see
+        ``gfo.InertiaSettings``::
+
+            inertia_settings = gfo.InertiaSettings("linear", w_start=0.9)
+            gfo.pso(objective, lo, hi, d=10, inertia=inertia_settings)
+
+    learning : LearningSettings, optional
+        Which best positions attract a particle. Default: its personal best and
+        the global best (standard PSO). See ``gfo.LearningSettings`` for the
+        alternatives, such as CLPSO for problems with many local minima::
+
+            learning_settings = gfo.LearningSettings("comprehensive")
+            gfo.pso(objective, lo, hi, d=10, learning=learning_settings)
+
+    acceleration1, acceleration2 : float
+        Strength of the attraction to the personal best (cognitive) and to the
+        global best (social). The defaults are the constriction values of Clerc
+        and Kennedy. CLPSO only uses ``acceleration1``.
     max_velocity_rate : float
-        Velocity clamp as a fraction of the domain width. This is important to specify properly otherwise the swarm can blow up very quickly!
+        Largest velocity in each dimension, as a fraction of the domain width
+        per iteration. Values that are too large can keep the swarm from
+        converging.
     initial_velocity_rate : float
-        Initial velocities are uniform in ``[-rate, rate]`` (fraction of the
-        domain width). 0 starts the swarm at rest.
+        Initial velocities are uniform on ``[-rate, rate)``, as a fraction of
+        the domain width. With 0 the swarm starts at rest.
     seed : int
-        Seed. The whole run is one random stream (wyrand) started from it:
-        the same seed gives the same run, on any thread count.
+        Seed of all random numbers. The same seed and settings give the same
+        run, on any number of cores.
     vectorized : bool
-        Whether a Python objective takes the whole swarm (True) or one point
-        (False). Must be True for a C++ problem.
-    backend : EBackend
-        ``EBackend.SERIAL`` (default, one thread) or
-        ``EBackend.CPU_PARALLEL`` (particle loop on several threads).
-    threads : int, optional
-        Number of threads for ``EBackend.CPU_PARALLEL``, all cores if not
-        given. Only valid with that backend.
+        Whether a Python objective takes many points per call (True) or one
+        point (False). Must be True for a C++ problem.
+    parallel : ParallelSettings, optional
+        Processes and threads to use, see ``gfo.ParallelSettings``. Default: one
+        core. Worthwhile for large swarms and expensive objectives::
+
+            parallel_settings = gfo.ParallelSettings(workers=8)
+            gfo.pso(objective, lo, hi, d=10, parallel=parallel_settings)
+
+        With several worker processes:
+
+        - A vectorized objective gets only a part of the swarm in each call.
+          The value of a point must not depend on the other points in the call.
+        - Every process works on its own copy of the objective. Changes the
+          objective makes to variables are not visible in the main program.
+        - Objects that cannot be copied, like open files, must be created in a
+          separate module that the objective imports.
+        - Console output and output files are not supported.
     verbose : bool
-        Print a start and end summary and a line every ``verbose_interval``
-        iterations.
+        Print a summary at the start and end, and progress lines.
     verbose_interval : int
-        Iterations between verbose lines.
+        Iterations between two progress lines.
     diagnostics : bool
-        Time every section of the loop and print a breakdown (objective,
-        particle update, bookkeeping, output) every ``diagnostics_interval``
-        iterations and at the end.
+        Measure how long each part of the loop takes (objective, particle
+        update, bookkeeping, output), and print the times during and after the
+        run.
     diagnostics_interval : int
-        Iterations between diagnostics lines, 0 = about 10 lines per run.
+        Iterations between two diagnostics lines. 0: about 10 lines per run.
     run_dir : str or Path, optional
-        Folder the optimizer folder is created in (default: current folder).
+        Folder for the output of the run (default: current folder).
     optimizer_dir : str
-        Name of the optimizer folder inside ``run_dir``.
+        Subfolder of ``run_dir`` for the files of the optimizer.
     save_loss : bool
-        Save the global best of every iteration to ``loss.csv``.
+        Write the global best value of every iteration to ``loss.csv``.
     save_history : bool
-        Save every particle of every iteration to ``history.csv`` (columns
-        iteration, particle, x0 ... x{d-1}, f) and the bounds to
-        ``domain.csv`` (read by ``gfo.post``), for any d. Performance:
-        the file has ``n_particles * iterations`` rows of d + 3 numbers
-        written as text, so large runs get slow and big. Measured: 500
-        particles, d = 50, 200 iterations writes 72 MB and takes 12 s,
-        against 0.08 s without the history (about 360 MB and a minute for
-        1000 iterations). Keep it off for benchmarks.
+        Write every evaluated point to ``history.csv`` (columns iteration,
+        particle, x0 ... x{d-1}, f) and the bounds to ``domain.csv``.
+        ``gfo.post`` makes figures from these files. The file has
+        ``n_particles * iterations`` rows, so long runs become much slower and
+        produce large files: 500 particles, 50 dimensions and 200 iterations
+        give about 72 MB.
 
     Returns
     -------
     gfo.PSOResult
-        ``best_pos`` (shape (d,), physical coordinates), ``best_val``,
-        ``loss_history`` (shape (iterations,), global best after every
-        iteration), ``evaluations`` and ``diagnostics`` (timings in seconds).
+        Attributes:
+
+        - ``best_pos``: best position found, shape (d,).
+        - ``best_val``: objective value at ``best_pos``.
+        - ``loss_history``: global best value after every iteration, shape
+          (iterations,).
+        - ``inertia_history``: inertia weight of every iteration, shape
+          (iterations,). NaN for iteration 0, which has no velocity update.
+          None for methods with a separate weight for each particle.
+        - ``evaluations``: number of evaluated points.
+        - ``diagnostics``: timings in seconds.
 
     Raises
     ------
     TypeError
-        If ``objective`` is neither callable nor a C++ problem, or a Python
-        objective returns something that is not numbers.
+        If ``objective`` is neither callable nor a C++ problem, a Python
+        objective returns something that is not numbers, ``inertia`` is
+        neither a number nor a ``gfo.InertiaSettings``, or ``learning`` is not a
+        ``gfo.LearningSettings``.
     ValueError
         If a setting is invalid, the bounds do not match ``d``, ``lo >= hi``
         in some dimension, or a vectorized objective returns the wrong number
         of values.
     """
 
-    # Check if we are working with a CPP sample problem or anything callable.
     is_cpp_problem: bool = isinstance(objective, CppProblem)
     if not is_cpp_problem and not callable(objective):
         raise TypeError(
@@ -221,7 +233,22 @@ def pso(
         )
     if is_cpp_problem and not vectorized:
         raise ValueError(
-            "vectorized=False only applies to Python objectives, Don't use it with a C++ problem!"
+            "vectorized=False only applies to Python objectives, Don't use it "
+            "with a C++ problem!"
+        )
+
+    # Number of processes and threads. None: one core.
+    layout: ParallelLayout | None = None
+    if parallel is not None:
+        layout = calc_parallel_layout(
+            parallel, is_cpp_problem=is_cpp_problem, vectorized=vectorized
+        )
+    uses_workers: bool = layout is not None and layout.workers > 1
+    has_output: bool = verbose or diagnostics or save_loss or save_history
+    if uses_workers and has_output:
+        raise ValueError(
+            "Worker processes do not support verbose, diagnostics, save_loss "
+            "or save_history yet"
         )
 
     # lo_array, hi_array: shape=(1,) for a scalar bound, (d,) otherwise.
@@ -236,7 +263,6 @@ def pso(
     else:
         dims = validate_integer(d, "d", minimum=1)
 
-    # Loop over the bounds and check if they are valid. If not, raise a ValueError.
     for label, bound in (("lo", lo_array), ("hi", hi_array)):
         is_valid_size: bool = bound.size in (1, dims)
         if bound.ndim != 1 or not is_valid_size:
@@ -245,32 +271,32 @@ def pso(
                 f"got shape {bound.shape}"
             )
 
-    # Type hinting the lists for the C++ interface. They are always of length d, even if the bounds are scalars.
+    # C++ expects one number per dimension, so repeat scalar bounds.
     lo_list: list[float] = np.broadcast_to(lo_array, (dims,)).tolist()
     hi_list: list[float] = np.broadcast_to(hi_array, (dims,)).tolist()
 
-    # Interface with the C++ optimizer while validating the inputs.
+    # Copy everything to the C++ settings. C++ checks the remaining values.
     settings = _pso.PSOSettings()
     settings.particles = validate_integer(n_particles, "n_particles", minimum=1)
     settings.iterations = validate_integer(iterations, "iterations", minimum=0)
     settings.seed = validate_integer(seed, "seed", minimum=0)
-    if not isinstance(backend, EBackend):
-        raise TypeError(f"backend must be a gfo.EBackend, got {backend!r}")
-    if threads is not None and backend is not EBackend.CPU_PARALLEL:
-        raise ValueError(
-            "threads only applies to backend=EBackend.CPU_PARALLEL, "
-            f"got threads={threads!r} with {backend}"
-        )
-    settings.backend = CPP_BACKENDS[backend]
-    if threads is not None:
-        settings.threads = validate_integer(threads, "threads", minimum=1)
+    # Threads of this process. The threads of worker processes are passed to
+    # run_pso_with_workers instead.
+    threads: int = 1
+    if layout is not None and not uses_workers:
+        threads = layout.threads_per_worker
+    if threads > 1:
+        settings.backend = _pso.PSOBackend.CPU_PARALLEL
+        settings.threads = threads
     settings.verbose_interval = validate_integer(
         verbose_interval, "verbose_interval", minimum=1
     )
     settings.diagnostics_interval = validate_integer(
         diagnostics_interval, "diagnostics_interval", minimum=0
     )
-    settings.inertia = float(inertia)
+    settings.inertia = build_cpp_inertia(inertia)
+    if learning is not None:
+        settings.learning = build_cpp_learning(learning)
     settings.acceleration1 = float(acceleration1)
     settings.acceleration2 = float(acceleration2)
     settings.max_velocity_rate = float(max_velocity_rate)
@@ -282,17 +308,29 @@ def pso(
     settings.save_loss = bool(save_loss)
     settings.save_history = bool(save_history)
 
-    # Run the optimizer for C++ problems or vectorized objectives. This is easier to do.
+    # Start the run with the function for this kind of objective.
     if is_cpp_problem:
         return _pso.optimize_problem(objective, dims, lo_list, hi_list, settings)
+    if uses_workers:
+        return run_pso_with_workers(
+            objective,
+            dims,
+            lo_list,
+            hi_list,
+            settings,
+            layout.workers,
+            layout.threads_per_worker,
+            layout.groups_per_worker,
+            vectorized=vectorized,
+        )
     if vectorized:
         return _pso.optimize_python_objective(
             objective, dims, lo_list, hi_list, settings
         )
 
-    # Helper function for the non-vectorized case. It evaluates the objective one row at a time.
+    # C++ only calls vectorized objectives, so wrap an objective that takes one point.
     def evaluate_rows(points: np.ndarray) -> np.ndarray:
-        # points: shape=(n, d), values: shape=(n,).
+        """Evaluate the objective at every row of ``points``, shape (n, d)."""
         values: np.ndarray = np.empty(points.shape[0])
         for ii in range(points.shape[0]):
             values[ii] = objective(points[ii])

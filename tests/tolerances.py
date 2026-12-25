@@ -76,6 +76,6 @@ TEXTBOOK_RTOL = 100 * IMPLEMENTATION_RTOL
 #### 3. FILE PRECISION ####
 
 # loss.csv and history.csv are written with 12 significant digits
-# (std::setprecision(12) in pso.hpp), so read back values agree to about one
+# (open_csv in pso_diagnostics.cpp), so read back values agree to about one
 # unit in the 12th digit.
 CSV_RTOL = 1e-11

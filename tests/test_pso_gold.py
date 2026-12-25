@@ -5,10 +5,8 @@ history of runs that use every algorithm setting, from the current engine.
 Regenerate it with tests/gold/generate_regression_gold.py after a deliberate
 change of results only, and say so in the commit.
 
-The independent bit-for-bit check of the engine is test_pso_rng.py (a
-pure-Python reference engine recreates runs from the seed). The original
-specklemimic ground truth was retired with the old random number generator,
-see tests/gold/archive/README.txt.
+test_pso_rng.py checks the same engine independently: it recreates runs with a
+pure-Python version of it.
 
 The cases only use objectives with + - * /, so the comparison is exact on
 every platform (checked on Windows/MinGW and Linux/GCC); see

@@ -1,33 +1,41 @@
-"""gfo: C++ powered gradient free optimizers with a Python interface.
+"""gfo: gradient-free optimizers written in C++, with a Python interface.
 
 Quick start::
 
     import gfo
 
-    # Python objective: called once per iteration with the whole swarm,
-    # points of shape (n, d), and returns the n values.
+    # The objective gets an array of points, shape (n, d), and returns the n
+    # values. It is called once per iteration.
     problem = gfo.problems.Rastrigin()
     result = gfo.pso(problem.evaluate, problem.lo, problem.hi, d=10)
 
-    # The same problem in C++: the whole run stays in C++. Serial by
-    # default; backend=gfo.EBackend.CPU_PARALLEL spreads the particles over
-    # all cores (worth it for expensive objectives).
-    cpp_problem = gfo.cpp_problems.Rastrigin()
-    result = gfo.pso(cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10)
-
     print(result.best_val, result.best_pos)
+
+A run uses one core by default. ``parallel`` spreads it over several cores,
+which is worthwhile for large swarms and expensive objectives. The result does
+not change::
+
+    result = gfo.pso(
+        problem.evaluate, problem.lo, problem.hi, d=10,
+        parallel=gfo.ParallelSettings(),  # All physical cores.
+    )
 
 Contents:
 
 - ``gfo.pso``: the particle swarm optimizer.
-- ``gfo.EBackend``: serial or CPU parallel particle loop.
+- ``gfo.InertiaSettings``: methods that vary the inertia weight during a run.
+- ``gfo.LearningSettings``: which best positions attract the particles
+  (standard PSO or CLPSO).
+- ``gfo.ParallelSettings``: number of processes and threads of a run.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
-- ``gfo.cpp_problems``: the same problems in C++.
+- ``gfo.cpp_problems``: the same problems in C++. Pass the problem itself to
+  ``gfo.pso``.
 - ``gfo.post``: plots and animations of saved optimizer runs. Import it with
   ``from gfo import post`` (it pulls in matplotlib).
-- ``gfo.PSOSettings``, ``gfo.PSOBackend``, ``gfo.PSOResult``,
-  ``gfo.PSODiagnostics``: the C++ types.
-- ``gfo.OPENMP``, ``gfo.MAX_THREADS``: how the extension was built.
+- ``gfo.PSOSettings``, ``gfo.PSOResult``, ``gfo.PSODiagnostics``: the C++
+  types.
+- ``gfo.OPENMP``, ``gfo.MAX_THREADS``: whether the extension was built with
+  OpenMP, and the number of threads it can use.
 
 The C++ extension is built with ``python scripts/build.py``.
 """
@@ -41,12 +49,14 @@ except ImportError as exc:
     ) from exc
 
 from gfo import problems
-from gfo.optimizer import CppProblem, EBackend, pso
+from gfo.inertia_settings import InertiaSettings
+from gfo.learning_settings import LearningSettings
+from gfo.optimizer import CppProblem, pso
+from gfo.parallel_settings import ParallelSettings
 
 __version__ = "0.1.0"
 
 cpp_problems = _pso.problems
-PSOBackend = _pso.PSOBackend
 PSOSettings = _pso.PSOSettings
 PSOResult = _pso.PSOResult
 PSODiagnostics = _pso.PSODiagnostics
@@ -57,11 +67,12 @@ __all__ = [
     "MAX_THREADS",
     "OPENMP",
     "CppProblem",
-    "EBackend",
-    "PSOBackend",
+    "InertiaSettings",
+    "LearningSettings",
     "PSODiagnostics",
     "PSOResult",
     "PSOSettings",
+    "ParallelSettings",
     "cpp_problems",
     "problems",
     "pso",

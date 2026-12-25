@@ -2,8 +2,9 @@
 
 Which figures a run can have depends on its dimension d:
 
-- any d: loss curve (needs only ``loss.csv``), space-time plot (every
-  coordinate against iteration, one panel per dimension, d <= 12).
+- any d: loss curve (needs only ``loss.csv``), inertia weight curve (needs only
+  the result of ``gfo.pso``), space-time plot (every coordinate against
+  iteration, one panel per dimension, d <= 12).
 - d = 1: explored landscape (every sampled point), animated swarm on the
   landscape.
 - d = 2: trajectories, loss contours, animated swarm, animated 3D landscape.
@@ -44,6 +45,7 @@ SHORT_LABELS = ("x", "y", "z")
 
 LOSS_LABEL = "Loss $f$"
 BEST_LOSS_LABEL = "Global best loss $f$"
+INERTIA_LABEL = "Inertia weight $w$"
 LANDSCAPE_CMAP = "viridis"
 ITERATION_CMAP = "plasma"
 
@@ -93,7 +95,7 @@ def select_frames(n_iter: int, animation: AnimationSettings) -> np.ndarray:
 
 
 def resolve_labels(history: OptimizerHistory, labels: AxisLabels | None) -> AxisLabels:
-    """The axis labels to use, one per dimension.
+    """Resolve the axis labels to use, one per dimension.
 
     Raises
     ------
@@ -188,7 +190,7 @@ def check_log_scale(values: np.ndarray) -> bool:
 
 
 def make_loss_norm(history: OptimizerHistory) -> Normalize:
-    """Colour scale of the loss: logarithmic when it spans enough decades."""
+    """Make the colour scale of the loss: logarithmic when it spans enough decades."""
     if check_log_scale(history.f):
         return LogNorm(vmin=float(history.f.min()), vmax=float(history.f.max()))
     f_min, f_max = calc_loss_range(history)
@@ -228,7 +230,12 @@ def calc_padded_limits(values: np.ndarray, *, log_scale: bool) -> tuple[float, f
 
 
 def style_loss_panel(ax: Axes, history: OptimizerHistory) -> None:
-    """Axes of the growing convergence curve of the animations."""
+    """Style the convergence panel shown next to every animation.
+
+    The axes are fixed to the whole run (all iterations, the whole range of the
+    best loss) before the first frame, so the curve grows into them instead of
+    rescaling every frame. Log scale when the best loss spans enough decades.
+    """
     best_loss: np.ndarray = history.calc_best_so_far()
     ax.set_xlim(history.iterations[0], history.iterations[-1])
     is_log: bool = check_log_scale(best_loss)
@@ -257,6 +264,52 @@ def plot_loss_curve(loss: OptimizerLoss) -> Figure:
     ax.set_title("Optimizer Convergence")
     ax.set_xlabel("Iteration")
     ax.set_ylabel(BEST_LOSS_LABEL)
+    ax.grid(alpha=0.3)
+    return fig
+
+
+def plot_inertia_curve(inertia_history: np.ndarray | None) -> Figure:
+    """Plot the inertia weight against iteration (any dimension).
+
+    It takes the result of a run directly, no saved files are needed::
+
+        fig = post.plot_inertia_curve(result.inertia_history)
+
+    Inputs
+    ------
+    inertia_history : np.ndarray
+        Inertia weight of every iteration, shape (iterations,). Iteration 0 has
+        none and is left out.
+
+    Returns
+    -------
+    Figure
+        The curve, not saved or shown yet.
+
+    Raises
+    ------
+    ValueError
+        If the history is None (``iteration_fitness`` and ``rank`` give every
+        particle its own inertia weight), not one-dimensional, or shorter than
+        2 iterations.
+    """
+    if inertia_history is None:
+        raise ValueError(
+            "This run has no single inertia curve: with the methods "
+            "'iteration_fitness' and 'rank' every particle has its own inertia weight"
+        )
+    history: np.ndarray = np.asarray(inertia_history, dtype=float)
+    if history.ndim != 1 or len(history) < 2:
+        raise ValueError(
+            "inertia_history must have shape (iterations,) with at least 2 "
+            f"iterations, got {history.shape}"
+        )
+
+    fig, ax = plt.subplots(figsize=(7, 4.5), layout="constrained")
+    ax.plot(np.arange(1, len(history)), history[1:], color="tab:blue", linewidth=1.8)
+    ax.set_title("Inertia Weight")
+    ax.set_xlabel("Iteration")
+    ax.set_ylabel(INERTIA_LABEL)
     ax.grid(alpha=0.3)
     return fig
 
@@ -491,6 +544,8 @@ def animate_swarm_1d(
     style_loss_panel(ax_loss, history)
 
     def draw_frame(frame: int) -> tuple[Artist, ...]:
+        """Update the artists to iteration ``frame``: points explored before
+        it, the swarm now, the best point, and the convergence curve so far."""
         explored.set_offsets(
             np.column_stack((x[:frame].ravel(), history.f[:frame].ravel()))
         )
@@ -716,6 +771,8 @@ def animate_swarm(
     style_loss_panel(ax_loss, history)
 
     def draw_frame(frame: int) -> tuple[Artist, ...]:
+        """Update the artists to iteration ``frame``: the swarm now, every
+        earlier position, the global best path, and the convergence curve."""
         swarm.set_offsets(np.column_stack((x[frame], y[frame])))
         swarm.set_array(history.f[frame])
         # visited: shape=(frame * n_particles, 2), every earlier position.
@@ -775,7 +832,9 @@ def animate_landscape_3d(
     fig.colorbar(scalar_map, ax=ax, shrink=0.6, aspect=14, pad=0.08, label=LOSS_LABEL)
 
     def draw_frame(frame: int) -> None:
-        # Redraw from scratch, the surface changes shape every frame.
+        """Draw iteration ``frame``: the surface through every point seen so
+        far, and the swarm on it. Redrawn from scratch, because the surface
+        changes shape every frame."""
         ax.cla()
         ax.set_xlim(history.lo[0], history.hi[0])
         ax.set_ylim(history.lo[1], history.hi[1])
@@ -884,6 +943,9 @@ def animate_swarm_3d(
     style_loss_panel(ax_loss, history)
 
     def draw_frame(frame: int) -> None:
+        """Draw iteration ``frame`` from scratch: the search box, the cloud of
+        earlier points, fading trails, the swarm and the best point, with the
+        view turning a little every frame. Updates the convergence curve."""
         ax.cla()
         for start, end in BOX_EDGES:
             ax.plot(*corners[[start, end]].T, color="0.4", linewidth=0.8)

@@ -3,7 +3,7 @@
 Same problems, budget and coefficients (inertia, accelerations, velocity
 clamp), pymoo with ``adaptive=False``, ``pertube_best=False`` and uniform
 random initial positions like gfo. The two still differ in details
-(initial velocities, boundary handling, see scripts/benchmark_pymoo.py), so
+(initial velocities, boundary handling), so
 they are compared statistically over seeds, never run by run:
 
 - Problems that are solvable at this budget: gfo's success rate must not be
@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 import gfo
+from gfo.constants.pso_defaults import DEFAULT_INERTIA
 from validation_targets import VALIDATION_TARGETS, EAlgorithm, SolvableCase
 
 pytest.importorskip("pymoo")
@@ -63,6 +64,7 @@ class PymooBatchProblem(Problem):
     """pymoo problem evaluating a gfo example problem (pymoo needs a subclass)."""
 
     def __init__(self, problem: gfo.problems.IProblem, d: int) -> None:
+        """Wrap ``problem`` in ``d`` dimensions with its default bounds."""
         super().__init__(
             n_var=d, n_obj=1, xl=np.full(d, problem.lo), xu=np.full(d, problem.hi)
         )
@@ -71,6 +73,7 @@ class PymooBatchProblem(Problem):
     def _evaluate(
         self, x: np.ndarray, out: dict[str, np.ndarray], *args: object, **kwargs: object
     ) -> None:
+        """pymoo's hook: evaluate the whole population ``x`` into ``out["F"]``."""
         out["F"] = self.problem.evaluate(x)
 
 
@@ -93,7 +96,7 @@ def calc_both_errors(name: str, d: int) -> tuple[np.ndarray, np.ndarray]:
         algorithm = PSO(
             pop_size=n_particles,
             sampling=FloatRandomSampling(),
-            w=gfo.PSOSettings().inertia,
+            w=DEFAULT_INERTIA,
             c1=gfo.PSOSettings().acceleration1,
             c2=gfo.PSOSettings().acceleration2,
             max_velocity_rate=gfo.PSOSettings().max_velocity_rate,

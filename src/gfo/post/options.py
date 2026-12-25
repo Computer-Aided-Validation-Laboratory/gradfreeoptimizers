@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from gfo.post.constants import (
+from gfo.constants.post_constants import (
     ANIMATION_FPS,
     CLOUD_MAX_ALPHA,
     CLOUD_MIN_ALPHA,

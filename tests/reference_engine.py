@@ -132,11 +132,12 @@ def run_reference_pso(
     n_particles: int,
     iterations: int,
     seed: int,
-    inertia: float,
+    inertia: float | Callable[[int, np.ndarray], np.ndarray],
     acceleration1: float,
     acceleration2: float,
     max_velocity_rate: float,
     initial_velocity_rate: float,
+    learning: Callable[[int, np.ndarray], np.ndarray] | None = None,
 ) -> ReferenceRun:
     """Run the PSO in pure Python, recreating the engine's run from its seed.
 
@@ -146,7 +147,16 @@ def run_reference_pso(
         Vectorized objective, points of shape (n, d) -> (n,) values.
     lo, hi : float or list of float
         Bounds, a scalar or one per dimension.
-    d, n_particles, iterations, seed, inertia, acceleration1, acceleration2,
+    inertia : float or callable
+        A constant weight, or a function that is called with the iteration and
+        the values of all iterations before it, shape (iteration, n), and
+        returns the weight of every particle, shape (n,).
+    learning : callable, optional
+        None is the standard PSO. Otherwise a function like ``inertia`` that
+        returns the exemplars, shape (n, d): the number of the particle whose
+        personal best particle j follows in dimension k. There is no pull to
+        the global best then, and the second random number stays unused.
+    d, n_particles, iterations, seed, acceleration1, acceleration2,
     max_velocity_rate, initial_velocity_rate
         The gfo.pso settings of the same names.
 
@@ -165,7 +175,7 @@ def run_reference_pso(
     units: np.ndarray = np.array([to_unit(bits) for bits in generate_bits(seed, count)])
 
     def read_block(block: int) -> np.ndarray:
-        # One block of the stream: shape (n, d, 2), last axis = slot.
+        """Read one block of the stream: shape (n, d, 2), last axis = slot."""
         cells: list[np.ndarray] = []
         for jj in range(n):
             start: int = calc_position(d, block, jj, 0, 0)
@@ -191,16 +201,22 @@ def run_reference_pso(
         draws: np.ndarray = read_block(ii + 1)
         r1: np.ndarray = draws[:, :, 0]
         r2: np.ndarray = draws[:, :, 1]
-        cognitive: np.ndarray = pbest_pos - pos
+        learned: np.ndarray = pbest_pos
+        if learning is not None and ii != 0:
+            learned = np.take_along_axis(pbest_pos, learning(ii, values[:ii]), axis=0)
+        cognitive: np.ndarray = learned - pos
         social: np.ndarray = gbest_pos - pos
 
         # Iteration 0 is a burn in: no velocity update, the clamp still runs.
         if ii != 0:
-            vel = (
-                inertia * vel
-                + acceleration1 * r1 * cognitive
-                + acceleration2 * r2 * social
+            weight: float | np.ndarray = (
+                inertia(ii, values[:ii])[:, np.newaxis]
+                if callable(inertia)
+                else inertia
             )
+            vel = weight * vel + acceleration1 * r1 * cognitive
+            if learning is None:
+                vel = vel + acceleration2 * r2 * social
         vel = np.clip(vel, -max_velocity_rate, max_velocity_rate)
         pos = pos + vel
 
@@ -213,6 +229,8 @@ def run_reference_pso(
         physical: np.ndarray = lo_array + pos * width
         batch_values: np.ndarray = np.asarray(objective(physical.copy()), dtype=float)
 
+        # The bests are updated after every particle has moved, so within an
+        # iteration all of them see the same ones.
         # Bests only move on a strict improvement, the global best scans the
         # particles in order.
         improved: np.ndarray = batch_values < pbest_val
