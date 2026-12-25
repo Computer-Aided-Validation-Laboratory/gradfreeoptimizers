@@ -1,9 +1,8 @@
 """Verification of the inertia methods (gfo.InertiaSettings).
 
-These tests ask whether every method computes the weight it claims to, on any
-number of workers and threads, and for any objective. They never ask whether a
-method finds a minimum: some of the published ones are expected to do badly,
-and that is not a bug. scripts/compare_inertia.py compares how well they do.
+The tests check that every method computes its formula, on any number of workers
+and threads and for any objective. They do not check how well a method solves
+problems: scripts/compare_inertia.py compares that.
 
 Every test runs for every method in the C++ table (_pso.inertia_methods), so a
 new method cannot be forgotten: without a formula in reference_inertia.py its

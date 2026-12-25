@@ -1,9 +1,9 @@
 """Verification of the learning methods (gfo.LearningSettings).
 
-These tests ask whether the comprehensive method (CLPSO) follows the published
-rules, and whether a run is the same on any number of workers and threads.
-That is less obvious than for the standard PSO: here a particle reads the
-personal bests of others, so one that is updated too early changes the run.
+The tests check that the comprehensive method (CLPSO) follows its published
+rules, and that a run is the same on any number of workers and threads. The
+second part needs special attention, because particles read each other's
+personal bests: one that is updated too early changes the run.
 
 How well CLPSO solves problems is tested in test_pso_validation.py.
 """

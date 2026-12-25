@@ -1,16 +1,16 @@
-"""What a particle learns from: ``gfo.LearningSettings``.
+"""Settings for the learning method of the particle swarm optimizer.
 
-In the standard PSO every particle is pulled towards its own best and the
-global best. A learning method changes that. Configure it first, then hand it
-to the optimizer::
+A learning method decides which best positions attract a particle. In the
+standard PSO these are its personal best and the global best. Other methods
+are selected with a ``LearningSettings``::
 
     learning_settings = gfo.LearningSettings("comprehensive")
     result = gfo.pso(objective, lo, hi, d=10, learning=learning_settings)
 
-It is independent of the other settings, so every learning method works with
-every inertia method. The methods are in C++ (src/pso/learning/), and so are
-their names, parameters and defaults. src/pso/learning/README.md describes them
-and when to use them.
+Every learning method can be combined with every inertia method. The methods
+are implemented in C++ (src/pso/learning/), which also defines their names,
+parameters and defaults. src/pso/learning/README.md has the formulas and advice
+on when to use which method.
 """
 
 from dataclasses import dataclass, fields
@@ -23,26 +23,27 @@ LearningMethod = Literal["standard", "comprehensive"]
 
 @dataclass(slots=True)
 class LearningSettings:
-    """Which bests a particle is pulled towards.
+    """Learning method, with its parameters.
 
-    ``method`` picks the rule, and the other settings belong to it. Leave a
-    setting out to use the method's default. A setting that the method does not
-    use is an error. ``gfo.LearningSettings()`` is the standard PSO, the same as
-    not using ``learning=`` at all.
+    Parameters left at ``None`` get the default of the method. Setting a
+    parameter that the method does not use is an error. The default,
+    ``gfo.LearningSettings()``, is the standard PSO.
 
     =================  ======================================================
     ``method``         settings (defaults)
     =================  ======================================================
-    ``standard``       none. Own best and global best.
+    ``standard``       none. Personal best and global best.
     ``comprehensive``  ``refreshing_gap`` (7), ``pc_min`` (0.05),
-                       ``pc_max`` (0.5). CLPSO: in every dimension the best
-                       of one particle, itself or another. No global best.
+                       ``pc_max`` (0.5). CLPSO: a mix of personal bests, in
+                       every dimension from one particle. No global best.
     =================  ======================================================
 
-    CLPSO converges more slowly than the standard PSO, but gets stuck in local
-    minima less often. It needs at least 3 particles. Its acceleration is
-    ``acceleration1``. ``acceleration2`` has no effect, so changing it is an
-    error. The paper lets the inertia weight fall from 0.9 to 0.4::
+    CLPSO (comprehensive learning PSO, Liang et al. 2006) is meant for problems
+    with many local minima. It converges more slowly than the standard PSO, but
+    gets stuck less often. It needs at least 3 particles. ``acceleration1``
+    scales its attraction. Changing ``acceleration2`` is an error, because there
+    is no attraction to the global best. The paper combines it with a decreasing
+    inertia weight::
 
         gfo.pso(
             objective, lo, hi, d=10,
@@ -55,11 +56,12 @@ class LearningSettings:
     method : str
         Name of the method, see the table (default ``"standard"``).
     refreshing_gap : int, optional
-        How often a particle may fail to improve before it chooses new
-        particles to learn from. 0 chooses new ones in every iteration.
+        Number of iterations without improvement after which a particle chooses
+        new particles to learn from. With 0 it does so in every iteration.
     pc_min, pc_max : float, optional
         Probability of learning from another particle in a dimension, for the
-        first and the last particle. It rises in between, slowly at first.
+        first and the last particle. The particles in between get values in
+        between, most of them close to ``pc_min``.
     """
 
     method: LearningMethod = "standard"
@@ -69,14 +71,15 @@ class LearningSettings:
 
 
 def build_cpp_learning(learning: LearningSettings) -> _pso.LearningSettings:
-    """Turn the ``learning`` argument of ``gfo.pso`` into the C++ settings.
+    """Convert the ``learning`` argument of ``gfo.pso`` to the C++ settings.
 
-    C++ fills in the defaults and checks the values when the run starts.
+    Only types and the method name are checked here. The C++ optimizer checks
+    the values and fills in the defaults when the run starts.
 
     Inputs
     ------
     learning : LearningSettings
-        The settings of a method.
+        The method and its parameters.
 
     Returns
     -------
@@ -86,7 +89,8 @@ def build_cpp_learning(learning: LearningSettings) -> _pso.LearningSettings:
     Raises
     ------
     TypeError
-        If ``learning`` is something else, or one of its values is not a number.
+        If ``learning`` is not a ``LearningSettings``, or one of its parameters
+        is not a number.
     ValueError
         If there is no method with this name.
     """

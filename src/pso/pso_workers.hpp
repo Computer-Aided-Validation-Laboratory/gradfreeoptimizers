@@ -1,63 +1,55 @@
 /**
  * @file pso_workers.hpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief PSO run by several worker processes on one swarm in shared memory.
+ * @brief Particle swarm optimization on several processes that share one swarm in memory.
  *
- * Meant for objectives that only run on one thread per process, i.e. Python. Every worker process
- * runs run_worker():
+ * Used for Python objectives. A Python interpreter runs on one core at a time, so using several
+ * cores requires several processes ("workers"), each with its own interpreter.
+ *
+ * Roles:
+ *  - The main program allocates the shared memory (memory_size), fills it (prepare_run), starts the
+ *    workers and reads the result (collect_run). See gfo/workers.py.
+ *  - Every worker process calls run_worker, which runs the optimization loop:
  *
  *      for every iteration:
- *          while there are free particles:         (shared counter next_particle)
- *              take the next group
- *              move it                             (on the worker's threads)
- *              evaluate it in one call
- *              update its personal bests
- *          write down the best of its own particles
- *          wait until every worker is here         (the last one to arrive compares those and
- *                                                   updates the global best and, if they depend on
- *                                                   the swarm, the inertia weights)
+ *          while there are particles left:
+ *              take the next group of particles
+ *              move them                           (on threads_per_worker threads)
+ *              evaluate them in one call
+ *              update their personal bests
+ *          wait for the other workers              (the last one to arrive updates the global best
+ *                                                   and the inertia weights)
  *
- * If particles learn from the personal bests of others (LearningState::reads_other_bests), those
- * must not change while any worker still moves particles. Then the workers only write down the
- * values, and the last one to arrive updates the personal bests of all particles, before the global
- * best.
+ * A group is a range of consecutive particles. Its size is 1 for objectives that take one point per
+ * call. Groups are handed out by a shared counter, so faster workers take more of them.
  *
- * A group is one particle for an objective that takes one point, and several for a vectorized one.
- * Groups always start at the same particles (0, group_size, 2 group_size, ...), whichever worker
- * takes them.
+ * Learning methods in which particles read each other's personal bests
+ * (LearningState::reads_other_bests) need all personal bests to stay unchanged while particles
+ * move. In that case the workers only store the objective values, and the last worker to arrive
+ * updates the personal bests of all particles.
  *
- * Nested parallelism: a worker process may move the particles of its group on several threads
- * (threads_per_worker, OpenMP). The objective call and the personal bests stay on the worker's own
- * thread, because a process has only one Python interpreter. Fewer processes keep fewer copies of
- * the objective in memory. One thread per worker (every core its own process) is the default, and
- * usually the fastest way to split the cores.
+ * Results are identical to a run on one core. The workers use the same functions as pso.hpp, a
+ * particle only modifies its own data, the global best stays fixed within an iteration, and random
+ * numbers depend only on (seed, iteration, particle). It therefore does not matter which worker
+ * handles which particle.
  *
- * The update rule is the one in pso.hpp, the same functions are called. Within an iteration a
- * particle only touches its own data and reads the global best, which does not change until every
- * worker is done. Its random numbers only depend on (seed, iteration, particle). So it does not
- * matter which worker takes which particle: every run is bit for bit the same as a serial one.
- *
- * How the workers stay in step: nothing is sent between them during a run. The operating system
- * shows the same memory to every process, so what one worker writes, the others can read. During an
- * iteration a worker only writes to the particles it took. At the end it adds 1 to `arrived` and
- * waits for `finished` to change. The last worker to arrive updates the global best and then
- * changes `finished`, which starts the next iteration. The release (on writing) and acquire (on
- * reading) of `finished` guarantee that a worker that sees the change also sees everything written
+ * Synchronization: workers only communicate through atomic variables in SharedRun. A worker without
+ * particles left increments `arrived` and waits for `finished` to change. The last worker to arrive
+ * completes the iteration and then increments `finished`. This write uses memory order release and
+ * the waiting workers read it with acquire, which guarantees that they also see all data written
  * before it.
  *
- * Layout of the shared memory:
+ * Layout of the shared memory (number of elements in brackets):
  *      SharedRun
  *      WorkerBest        (workers)
  *      swarm             (GBSwarmTopology::memory_size)
  *      inertia weights   (InertiaState::memory_size)
  *      learning          (LearningState::memory_size)
- *      values            (nparticles, only if personal bests are updated at the end)
+ *      values            (nparticles, only with reads_other_bests)
  *      lo                (ndims)
  *      hi                (ndims)
  *      loss history      (iterations)
- * Everything up to the swarm is a whole number of cache lines, so the swarm starts on a new one.
- *
- * The main program calls memory_size, prepare_run and collect_run, see gfo/workers.py.
+ * SharedRun and WorkerBest fill whole cache lines, so the swarm starts on a new one.
  *
  * @version 0.1
  * @date 2026-12-15
@@ -88,78 +80,72 @@ namespace pso_workers {
 
 
 /**
- * @brief Start of the shared memory: the settings, then what the workers use to coordinate.
+ * @brief Header of the shared memory: the settings of the run and the synchronization variables.
  */
 struct SharedRun {
     //Written by the main program before the workers start, only read after that.
     size_t nparticles;
     size_t ndims;
-    size_t group_size;  //Particles a worker takes and evaluates at once.
+    size_t group_size;  //Number of particles a worker takes at once.
     int iterations;
-    int workers;
-    //Threads that move the particles of a group, in every worker process.
-    int threads_per_worker;
-    //How the inertia weight is set. The numbers themselves are in inertia_memory.
+    int workers;             //Number of worker processes.
+    int threads_per_worker;  //Threads that move the particles of a group, in every worker.
     InertiaParameters inertia_parameters;
-    //What the particles learn from. The numbers themselves are in learning_memory.
     LearningParameters learning_parameters;
     double acceleration1;
     double acceleration2;
     double max_velocity_rate;
     unsigned long long seed;
-    //When the main program prepared the run. Only used for the run time.
-    pso_detail::Clock::time_point started;
+    pso_detail::Clock::time_point started;  //Start of the run, to measure its duration.
 
-    //Counters that all worker processes share and change during the run (the threads inside a
-    //worker never do). Atomic: when two workers add to one at the same moment, both additions count
-    //and each worker gets a different number. Each has its own cache line (see CACHE_LINE_BYTES).
+    //Synchronization variables, modified by all workers during the run. They are atomic, so
+    //simultaneous changes by several processes are not lost. Each has its own cache line to avoid
+    //false sharing (see CACHE_LINE_BYTES).
 
-    //Workers that entered the run: gives each one its number.
+    //Number of workers that have joined the run. Gives each worker its index.
     alignas(CACHE_LINE_BYTES) std::atomic<int> joined;
-    //The next free particle of this iteration.
+    //Index of the next particle that no worker has taken yet in this iteration.
     alignas(CACHE_LINE_BYTES) std::atomic<size_t> next_particle;
-    //Workers that found no free particle any more.
+    //Number of workers that have finished their part of this iteration.
     alignas(CACHE_LINE_BYTES) std::atomic<int> arrived;
-    //Finished iterations. Changing it starts the next one.
+    //Number of completed iterations.
     alignas(CACHE_LINE_BYTES) std::atomic<int> finished;
     alignas(CACHE_LINE_BYTES) std::atomic<int> aborted;  //1: stop as soon as possible.
 };
 
 /**
- * @brief Make this process keep freed memory for its next arrays, instead of returning it to the
- * system. Linux (glibc) only.
+ * @brief Let this process reuse freed memory instead of returning it to the operating system. Only
+ * has an effect on Linux (glibc).
  *
- * Numpy creates temporary arrays in every call of an objective. By default large ones are returned
- * at once, and the system has to prepare fresh memory for every call, which can take longer than
- * the calculation. Only called in worker processes, never in the user's program. The price: a
- * worker holds on to the most memory it ever needed.
+ * Vectorized numpy objectives allocate large temporary arrays in every call. By default glibc
+ * returns such memory immediately and requests it again for the next call, which can take longer
+ * than the calculation itself. The process keeps its peak memory usage in return, so this is only
+ * used in worker processes.
  */
 inline void keep_freed_memory(){
 #ifdef __GLIBC__
-    mallopt(M_MMAP_MAX, 0);         //Take large arrays from the normal pool too,
-    mallopt(M_TRIM_THRESHOLD, -1);  //and never shrink that pool.
+    mallopt(M_MMAP_MAX, 0);         //Allocate large arrays on the heap instead of separately.
+    mallopt(M_TRIM_THRESHOLD, -1);  //Never shrink the heap.
 #endif
 }
 
-//Only lock-free atomics work between processes.
+//Atomics that use a lock internally would not work between processes.
 static_assert(std::atomic<size_t>::is_always_lock_free && std::atomic<int>::is_always_lock_free);
 
 
 /**
- * @brief What a worker reports at the end of an iteration: the best personal best it improved, and
- * how many particles did. One per worker, each on its own cache line.
+ * @brief Result of one worker for one iteration, used to update the global best.
  */
 struct alignas(CACHE_LINE_BYTES) WorkerBest {
-    double value;  //+infinity if none of its particles improved.
-    size_t particle_idx;
-    //Its particles that improved. Only counted if the inertia method needs it.
-    size_t successes;
+    double value;         //Best improved personal best among its particles, or +infinity.
+    size_t particle_idx;  //Particle with this value.
+    size_t successes;     //Number of improved particles, if the inertia method uses it.
 };
 
 
 /**
- * @brief Doubles the shared values take: one per particle if the personal bests are updated at the
- * end of the iteration.
+ * @brief Number of doubles needed for the shared objective values. 0 if the learning method does
+ * not need them.
  */
 inline size_t count_values(const LearningParameters& learning_parameters, size_t nparticles){
     return get_learning_info(learning_parameters.method).reads_other_bests
@@ -169,26 +155,20 @@ inline size_t count_values(const LearningParameters& learning_parameters, size_t
 
 
 /**
- * @brief Where each part of the shared memory starts.
+ * @brief Pointers to the parts of the shared memory that follow SharedRun.
  *
- * The shared memory is one long row of bytes, with the parts stored one after another:
- *
- *      | SharedRun | worker_bests | swarm | inertia | learning | values | lo | hi | loss_history |
- *
- * Each part starts where the previous one ends. Every process calculates the same places, so they
- * all find the same data. Nothing is copied: these are only addresses.
+ * The parts are stored one after another, in the order of the members. Every process maps the
+ * memory to different addresses, so each one calculates its own pointers.
  */
 struct SharedArrays {
-    WorkerBest* worker_bests;  //One per worker.
-    double* swarm;             //Positions, velocities and bests, see GBSwarmTopology.
-    double* inertia_memory;    //Inertia weights, see InertiaState.
-    //What the learning method remembers, see LearningState. Empty for the standard method.
-    double* learning_memory;
-    //This iteration's value of every particle. Empty if personal bests are updated right away.
-    double* values;
-    double* lo;            //Lower bounds, one per dimension.
-    double* hi;            //Upper bounds, one per dimension.
-    double* loss_history;  //Global best value, one per iteration.
+    WorkerBest* worker_bests;  //One element per worker.
+    double* swarm;             //Block of the swarm, see GBSwarmTopology.
+    double* inertia_memory;    //Block of the inertia weights, see InertiaState.
+    double* learning_memory;   //Block of the learning method, see LearningState. Can be empty.
+    double* values;            //Objective value of every particle. Can be empty, see count_values.
+    double* lo;                //Lower bounds, one per dimension.
+    double* hi;                //Upper bounds, one per dimension.
+    double* loss_history;      //Global best value, one per iteration.
 
     SharedArrays(
         std::byte* memory,
@@ -200,17 +180,12 @@ struct SharedArrays {
         const LearningParameters& learning_parameters
     ){
 
-        //The memory has no types, it is only bytes. reinterpret_cast tells the compiler what is
-        //stored at an address. After that, "+ n" moves on by n objects of that type, not by n
-        //bytes.
+        //The shared memory consists of plain bytes. reinterpret_cast gives them a type, and pointer
+        //arithmetic then counts in elements of that type.
         worker_bests = reinterpret_cast<WorkerBest*>(memory + sizeof(SharedRun));
 
-        //The swarm comes right after the last worker's best, so skip one WorkerBest per worker. The
-        //swarm itself is not split between the workers: they take groups of it during the run
-        //(next_particle).
+        //Skip one WorkerBest per worker. Everything after them consists of doubles.
         swarm = reinterpret_cast<double*>(worker_bests + workers);
-
-        //From here on everything is a double.
         inertia_memory = swarm + GBSwarmTopology::memory_size(nparticles, ndims);
         learning_memory =
             inertia_memory + InertiaState::memory_size(inertia_parameters, nparticles, iterations);
@@ -223,19 +198,24 @@ struct SharedArrays {
 };
 
 
-//The one SharedRun of this run, which all processes share. It sits at the very start of the shared
-//memory.
+/**
+ * @brief The header at the start of the shared memory.
+ */
 inline SharedRun& get_run(std::byte* memory){
     return *std::launder(reinterpret_cast<SharedRun*>(memory));
 }
 
-//Tell every worker to stop. Each one sees it before its next group, or while it waits for the
-//others.
+/**
+ * @brief Tell all workers to stop. They react before their next group or while waiting for others,
+ * but not during a call of the objective.
+ */
 inline void abort_run(std::byte* memory){
     get_run(memory).aborted.store(1);
 }
 
-//The parts of the shared memory of a prepared run.
+/**
+ * @brief Pointers to the parts of the shared memory of a prepared run.
+ */
 inline SharedArrays get_arrays(std::byte* memory){
     const SharedRun& run {get_run(memory)};
     return SharedArrays(
@@ -249,7 +229,9 @@ inline SharedArrays get_arrays(std::byte* memory){
     );
 }
 
-//Bytes of shared memory a run needs.
+/**
+ * @brief Number of bytes of shared memory needed by a run.
+ */
 inline size_t memory_size(
     const PSOSettings& settings,
     size_t ndims,
@@ -273,8 +255,19 @@ inline size_t memory_size(
 
 
 /**
- * @brief Main program: check the input, then write the settings, the initial swarm and the inertia
- * weights to the shared memory.
+ * @brief Main program: fill the shared memory with the settings and the initial state of a run.
+ *
+ * Must be called before any worker calls run_worker.
+ *
+ * @param memory Shared memory of at least memory_size bytes.
+ * @param ndims Number of dimensions.
+ * @param lo Lower bounds in physical coordinates.
+ * @param hi Upper bounds in physical coordinates.
+ * @param settings Settings of the run. Output settings (console, files) are ignored.
+ * @param workers Number of worker processes that will take part.
+ * @param threads_per_worker Threads that move the particles of a group, in every worker.
+ * @param group_size Number of particles a worker takes and evaluates at once.
+ * @throws std::invalid_argument if a setting or bound is invalid.
  */
 inline void prepare_run(
     std::byte* memory,
@@ -298,8 +291,7 @@ inline void prepare_run(
     std::vector<double> search_lo, search_hi;
     pso_detail::validate_and_build_bounds(ndims, lo, hi, settings, search_lo, search_hi);
 
-    //Create the SharedRun inside the shared memory ("placement new"), instead of in this program's
-    //own memory. Every counter starts at 0.
+    //Construct the header directly in the shared memory (placement new). All counters start at 0.
     SharedRun* run {new(memory) SharedRun{}};
     run->nparticles = settings.particles;
     run->ndims = ndims;
@@ -319,7 +311,8 @@ inline void prepare_run(
     std::copy(search_lo.begin(), search_lo.end(), arrays.lo);
     std::copy(search_hi.begin(), search_hi.end(), arrays.hi);
 
-    //A swarm whose numbers live in the shared memory: every worker sees them.
+    //Initialize the swarm, inertia weights and learning method. These objects are only views, the
+    //values are written to the shared memory.
     GBSwarmTopology swarm_state(settings.particles, ndims, arrays.swarm);
     swarm_state.initialize(
         settings.seed,
@@ -327,8 +320,6 @@ inline void prepare_run(
         settings.max_velocity_rate
     );
 
-    //The same for the inertia weights. Those known in advance are calculated once here, random
-    //numbers included.
     InertiaState inertia_state(
         run->inertia_parameters,
         settings.particles,
@@ -345,8 +336,10 @@ inline void prepare_run(
 
 
 /**
- * @brief Worker process: wait until the given number of iterations is finished: spin, then yield
- * the core, then sleep (see pso_workers_constants.hpp).
+ * @brief Worker process: wait until the given number of iterations is finished.
+ *
+ * Checks in a tight loop at first, then gives other programs a chance to run, then sleeps between
+ * the checks (see pso_workers_constants.hpp).
  *
  * @return False if the run was aborted.
  */
@@ -357,6 +350,7 @@ inline bool wait_for_iteration(const SharedRun& run, int finished){
         }
         if(round < SPIN_ROUNDS){
 #if defined(__x86_64__) || defined(_M_X64)
+            //Tells the CPU that this is a waiting loop, which saves power.
             _mm_pause();
 #endif
         }
@@ -372,12 +366,11 @@ inline bool wait_for_iteration(const SharedRun& run, int finished){
 
 
 /**
- * @brief Update the global best from the workers' bests. Same result as
- * pso_detail::update_global_best.
+ * @brief Update the global best from the results of all workers.
  *
- * A personal best that did not improve in this iteration cannot beat the global best, which already
- * was at least as good as all of them. So only the improved ones count. On a tie the particle with
- * the lowest index wins, as in the serial loop.
+ * Gives the same result as pso_detail::update_global_best. Only improved personal bests need to be
+ * compared, because the others were already no better than the global best. On a tie the particle
+ * with the lowest index is used.
  */
 inline void update_global_best(
     GBSwarmTopology& swarm_state,
@@ -401,30 +394,30 @@ inline void update_global_best(
 
 
 /**
- * @brief Worker process: take part in a run until it is finished. This is the PSO loop of a
- * parallel run.
+ * @brief Worker process: take part in a run until it is finished.
  *
- * All workers execute this function at the same time, on the same swarm. What a serial run does for
- * all particles, the workers do for whichever particles they take, and they meet at the end of
- * every iteration.
+ * All workers call this function at the same time with the same shared memory. The steps are
+ * described at the top of this file.
  *
- * @param memory The shared memory, filled by prepare_run.
- * @param objective Callable as void f(const double* X, size_t n, size_t ndims, double* values). X
- *                  holds n points (row-major, PHYSICAL coordinates), values must be filled with
- *                  their n values. n is at most the group size.
+ * @tparam Objective Any callable with the signature
+ * void f(const double* X, size_t n, size_t ndims, double* values).
+ * @param memory Shared memory, filled by prepare_run.
+ * @param objective Objective to minimize. X holds n positions in physical coordinates (row-major,
+ *                  n x ndims, n at most the group size), and the n objective values must be written
+ *                  to values.
  * @return False if the run was aborted.
  */
 template <typename Objective>
 bool run_worker(std::byte* memory, Objective& objective){
 
-    //Look at the shared memory. Nothing is copied: swarm_state is the same swarm in every worker.
+    //Views into the shared memory: all workers see and modify the same swarm.
     SharedRun& run {get_run(memory)};
     const size_t nparticles {run.nparticles};
     const size_t ndims {run.ndims};
     const size_t group_size {std::min(run.group_size, nparticles)};
     const int threads {run.threads_per_worker};
     const SharedArrays arrays {get_arrays(memory)};
-    //joined counts up by one per worker, so every worker gets its own place for its best.
+    //fetch_add returns the value before the addition, so every worker gets a different index.
     WorkerBest& shared_best {
         arrays.worker_bests[run.joined.fetch_add(1, std::memory_order_relaxed)]
     };
@@ -442,7 +435,7 @@ bool run_worker(std::byte* memory, Objective& objective){
         arrays.learning_memory
     );
 
-    //This worker's own copy of everything that never changes, and its own points and values.
+    //Data of this worker only: bounds, settings, and the positions and values of the current group.
     const std::vector<double> search_lo(arrays.lo, arrays.lo + ndims);
     const std::vector<double> search_hi(arrays.hi, arrays.hi + ndims);
     std::vector<double> xphys(group_size * ndims);
@@ -455,15 +448,15 @@ bool run_worker(std::byte* memory, Objective& objective){
 
     for(int iteration = 0; iteration < run.iterations; ++iteration){
 
-        //PARALLEL PART. Take groups of particles until there are none left.
+        //PARALLEL PHASE: all workers move and evaluate particles.
 
-        //Best improvement among this worker's particles.
+        //Best improved personal best among this worker's particles.
         WorkerBest best {std::numeric_limits<double>::infinity(), 0, 0};
         while(true){
 
-            //1. Take the next free group: particles first ... first + count - 1. fetch_add returns
-            //   the old value and adds to it in one step, so no two workers can ever get the same
-            //   group.
+            //1. Take the next group: particles first ... first + count - 1. fetch_add reads and
+            //   increases the counter in one step, so no two workers get the same group. The order
+            //   of memory accesses does not matter here (relaxed), only the counter itself.
             const size_t first {run.next_particle.fetch_add(group_size, std::memory_order_relaxed)};
             if(first >= nparticles){
                 break;
@@ -474,9 +467,8 @@ bool run_worker(std::byte* memory, Objective& objective){
             //The last group can be smaller.
             const size_t count {std::min(group_size, nparticles - first)};
 
-            //2. Move the group. A particle only touches its own data, so the threads need no
-            //   synchronization. Each thread gets one block of neighbouring particles, because
-            //   neighbours share cache lines.
+            //2. Move the particles of the group. With static scheduling each thread gets one block
+            //   of consecutive particles, so threads rarely write to the same cache line.
             #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
             for(size_t k = 0; k < count; ++k){
                 const double inertia_weight {
@@ -495,13 +487,12 @@ bool run_worker(std::byte* memory, Objective& objective){
                 );
             }
 
-            //3. Call the user's objective on the group.
+            //3. Evaluate the group.
             objective(static_cast<const double*>(xphys.data()), count, ndims, fvals.data());
 
-            //4. Update the personal bests, and remember the best of them. It is only shared after
-            //   the last group, because writing to shared memory for every particle would be slow.
-            //   The same goes for the number of successes. If other workers may still be reading
-            //   these personal bests, only the values are shared, once for the group.
+            //4. Update the personal bests, or store the values if the personal bests must not
+            //   change yet. The best value and the number of successes are collected locally and
+            //   shared once at the end, because frequent writes to shared memory are slow.
             if(learning_state.reads_other_bests){
                 std::copy(
                     fvals.begin(),
@@ -519,24 +510,24 @@ bool run_worker(std::byte* memory, Objective& objective){
                         best.successes
                     );
                 }
+                //Not improved (also true for NaN).
                 if(!(fvals[k] < swarm_state.pbest_val[particle_idx])){
                     continue;
                 }
                 if(!learning_state.reads_other_bests){
                     pso_detail::update_personal_best(swarm_state, particle_idx, fvals[k]);
                 }
-                //Groups come in rising order, so on a tie the lower index is already in best.
+                //A worker's groups have increasing indices, so on a tie the lowest index is kept.
                 if(fvals[k] < best.value){
                     best = {fvals[k], particle_idx, best.successes};
                 }
             }
         }
 
-        //5. No free particles left. Share this worker's best.
+        //5. No particles left: share this worker's result.
         shared_best = best;
 
-        //SERIAL PART. The global best can only be updated when every worker is done. The last
-        //worker to arrive does it, so nobody has to be woken up for it. The others wait.
+        //SERIAL PHASE: the last worker to arrive completes the iteration, the others wait.
         if(run.arrived.fetch_add(1, std::memory_order_acq_rel) + 1 == run.workers){
             if(learning_state.reads_other_bests){
                 pso_detail::update_personal_bests(
@@ -548,8 +539,7 @@ bool run_worker(std::byte* memory, Objective& objective){
             update_global_best(swarm_state, arrays.worker_bests, run.workers);
             arrays.loss_history[iteration] = swarm_state.gbest_val;
 
-            //The next iteration's inertia weights, if they depend on the swarm. Successes: one
-            //number per worker to add up.
+            //Inertia weights of the next iteration.
             size_t successes {0};
             if(run.inertia_parameters.method == InertiaMethod::SuccessRate){
                 for(int k = 0; k < run.workers; ++k){
@@ -563,8 +553,8 @@ bool run_worker(std::byte* memory, Objective& objective){
                 successes
             );
 
-            //Reset the counters for the next iteration, then start it. Changing finished must come
-            //last, because the waiting workers continue as soon as they see it.
+            //Reset the counters, then start the next iteration. finished must be changed last,
+            //because the other workers continue as soon as they see it.
             run.arrived.store(0, std::memory_order_relaxed);
             run.next_particle.store(0, std::memory_order_relaxed);
             run.finished.store(iteration + 1, std::memory_order_release);
@@ -578,10 +568,9 @@ bool run_worker(std::byte* memory, Objective& objective){
 
 
 /**
- * @brief Main program: copy the result of a finished run out of the shared memory.
+ * @brief Main program: read the result of a finished run from the shared memory.
  *
- * Of the timings, only the total is measured (from prepare_run to here, without starting the
- * processes).
+ * Of the timings, only the total duration since prepare_run is available.
  */
 inline PSOResult collect_run(std::byte* memory){
     const SharedRun& run {get_run(memory)};

@@ -1,40 +1,41 @@
-"""gfo: C++ powered gradient free optimizers with a Python interface.
+"""gfo: gradient-free optimizers written in C++, with a Python interface.
 
 Quick start::
 
     import gfo
 
-    # Python objective: called once per iteration with the whole swarm,
-    # points of shape (n, d), and returns the n values.
+    # The objective gets an array of points, shape (n, d), and returns the n
+    # values. It is called once per iteration.
     problem = gfo.problems.Rastrigin()
     result = gfo.pso(problem.evaluate, problem.lo, problem.hi, d=10)
 
     print(result.best_val, result.best_pos)
 
-A run is serial by default. To use several cores, configure the parallel part
-first, then pass it in. The result is the same as the serial one::
+A run uses one core by default. ``parallel`` spreads it over several cores,
+which is worthwhile for large swarms and expensive objectives. The result does
+not change::
 
-    parallel_settings = gfo.ParallelSettings()  # Every physical core.
     result = gfo.pso(
         problem.evaluate, problem.lo, problem.hi, d=10,
-        parallel=parallel_settings,
+        parallel=gfo.ParallelSettings(),  # All physical cores.
     )
-
-This pays off for many particles or an expensive objective.
 
 Contents:
 
 - ``gfo.pso``: the particle swarm optimizer.
-- ``gfo.InertiaSettings``: how the inertia weight changes during a run.
-- ``gfo.LearningSettings``: what a particle learns from (standard or CLPSO).
-- ``gfo.ParallelSettings``: how a run uses several cores.
+- ``gfo.InertiaSettings``: methods that vary the inertia weight during a run.
+- ``gfo.LearningSettings``: which best positions attract the particles
+  (standard PSO or CLPSO).
+- ``gfo.ParallelSettings``: number of processes and threads of a run.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
-- ``gfo.cpp_problems``: the same problems in C++, passed to ``gfo.pso`` directly.
+- ``gfo.cpp_problems``: the same problems in C++. Pass the problem itself to
+  ``gfo.pso``.
 - ``gfo.post``: plots and animations of saved optimizer runs. Import it with
   ``from gfo import post`` (it pulls in matplotlib).
 - ``gfo.PSOSettings``, ``gfo.PSOResult``, ``gfo.PSODiagnostics``: the C++
   types.
-- ``gfo.OPENMP``, ``gfo.MAX_THREADS``: how the extension was built.
+- ``gfo.OPENMP``, ``gfo.MAX_THREADS``: whether the extension was built with
+  OpenMP, and the number of threads it can use.
 
 The C++ extension is built with ``python scripts/build.py``.
 """

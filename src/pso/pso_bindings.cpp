@@ -1,25 +1,23 @@
 /**
  * @file pso_bindings.cpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Python binding (pybind11) of the particle swarm optimizer and the C++ example problems:
- * the gfo._pso module.
+ * @brief Python binding (pybind11) of the particle swarm optimizer and the C++ example problems.
  *
- * Two ways to run from Python:
- *  1. optimize_python_objective(objective, d, lo, hi, settings)
- *     objective(X) gets an (n, d) numpy array (one row per particle, PHYSICAL coordinates) and
- *     returns n values. It is called ONCE per iteration, from the calling thread. The swarm update
- *     in between runs in C++ (OpenMP) with the GIL released, so no OpenMP thread ever touches
- *     Python.
- *  2. optimize_problem(problem, d, lo, hi, settings)
- *     problem is one of the C++ example problems (gfo._pso.problems). The whole run, objective
- *     included, stays in C++ with the GIL released and every particle evaluated in parallel.
+ * Defines the module gfo._pso. It is an internal interface: users call gfo.pso, which checks its
+ * arguments and then calls one of these functions:
  *
- *  3. worker_memory_size, prepare_worker_run, run_worker, abort_worker_run, collect_worker_run
- *     The shared-memory workers (pso_workers.hpp). gfo/workers.py calls them: run_worker inside
- *     every worker process, the others in the main program.
+ *  - optimize_python_objective : objective written in Python. Called once per iteration with an
+ *                                array of shape (n, d), one row per particle.
+ *  - optimize_problem          : one of the C++ example problems (gfo._pso.problems). No Python
+ *                                code runs during the optimization.
+ *  - worker functions          : Python objective on several processes, see pso_workers.hpp and
+ *                                gfo/workers.py.
  *
- * Build with scripts/build.py, which puts the module in src/gfo/. Most users call gfo.pso(...)
- * instead of these directly.
+ * Global interpreter lock (GIL): the optimizer runs without the GIL, so other Python threads can
+ * continue. It is acquired for every call of a Python objective, which always happens on the thread
+ * that started the run.
+ *
+ * Build with scripts/build.py, which places the module in src/gfo/.
  *
  * @version 0.1
  * @date 2026-11-16
@@ -52,8 +50,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using InputArray = py::array_t<double, py::array::c_style | py::array::forcecast>;
 
-//How often a C++ run checks for Ctrl+C. Checking needs the GIL, so it is rate limited rather than
-//done every iteration.
+//Minimum time between two checks for Ctrl+C in a C++ run. Each check acquires the GIL, which would
+//be too slow in every iteration.
 constexpr auto SIGNAL_CHECK_INTERVAL {std::chrono::milliseconds(100)};
 
 py::array_t<double> to_numpy(const std::vector<double>& values){
@@ -62,8 +60,9 @@ py::array_t<double> to_numpy(const std::vector<double>& values){
 
 
 /**
- * @brief Iteration hook that raises KeyboardInterrupt (or any pending Python signal error) during
- * long C++ runs.
+ * @brief Iteration callback that stops a C++ run when the user presses Ctrl+C.
+ *
+ * Python only processes Ctrl+C while Python code runs, so long C++ runs have to check for it.
  */
 struct SignalCheck {
     Clock::time_point last {Clock::now()};
@@ -83,12 +82,10 @@ struct SignalCheck {
 
 
 /**
- * @brief Run fn with the GIL released, sending std::cout to Python's sys.stdout if the run prints
- * anything.
+ * @brief Call fn without holding the GIL.
  *
- * The redirect is created and destroyed while the GIL is held. pybind11's stream buffer takes the
- * GIL itself whenever it flushes, and the optimizer only prints from the calling thread, so
- * printing with the GIL released is safe.
+ * If the run prints anything, std::cout is redirected to Python's sys.stdout, so the output also
+ * appears in notebooks. The redirection acquires the GIL itself when it writes.
  */
 template <typename Function>
 PSOResult run_without_gil(const PSOSettings& settings, Function&& fn){
@@ -103,10 +100,14 @@ PSOResult run_without_gil(const PSOSettings& settings, Function&& fn){
 
 
 /**
- * @brief Call a vectorized Python objective with n points (row-major n x dim) and write its n
- * values to out. Needs the GIL.
+ * @brief Call a vectorized Python objective and check what it returns. The caller must hold the
+ * GIL.
  *
- * @return Seconds spent inside the objective.
+ * @param objective Python callable, gets an array of shape (n, dim).
+ * @param X n positions (row-major, n x dim).
+ * @param out Output: the n objective values.
+ * @return Time spent in the objective, in seconds.
+ * @throws py::type_error or py::value_error if the objective does not return n numbers.
  */
 double call_batch_objective(
     const py::object& objective,
@@ -116,7 +117,7 @@ double call_batch_objective(
     double* out
 ){
 
-    //A fresh array every call, so Python can keep or modify X without touching the optimizer.
+    //Copy the positions, so the objective can keep or modify its argument.
     py::array_t<double> batch({static_cast<py::ssize_t>(n), static_cast<py::ssize_t>(dim)});
     std::memcpy(batch.mutable_data(), X, n * dim * sizeof(double));
 
@@ -147,7 +148,7 @@ double call_batch_objective(
 
 
 /**
- * @brief Optimize a Python objective. It is called once per iteration with the whole swarm.
+ * @brief Minimize a vectorized Python objective, see run_pso_batch.
  */
 PSOResult optimize_python_objective(
     py::object objective,
@@ -161,9 +162,8 @@ PSOResult optimize_python_objective(
         throw py::type_error("objective must be callable: objective(X) -> n values");
     }
 
-    //Called by the optimizer once per iteration, from this thread, with the GIL released. Only
-    //references are captured, so copying this lambda never touches a Python reference count without
-    //the GIL.
+    //The objective is captured by reference: copying a Python object changes its reference count,
+    //which is not allowed without the GIL.
     auto evaluate = [&objective](
         const double* X,
         size_t n,
@@ -181,8 +181,7 @@ PSOResult optimize_python_objective(
 
 
 /**
- * @brief Optimize a C++ example problem. Everything stays in C++, particles are evaluated in
- * parallel.
+ * @brief Minimize a C++ example problem, see run_pso.
  */
 template <typename Problem>
 PSOResult optimize_problem(
@@ -192,7 +191,7 @@ PSOResult optimize_problem(
     const std::vector<double>& hi,
     const PSOSettings& settings
 ){
-    //Own copy, so changing the Python object mid-run cannot race with the threads.
+    //Copy the problem, because Python code could change its parameters during the run.
     const Problem local {problem};
     return run_without_gil(settings, [&]{
         return run_pso(local, d, lo, hi, settings, SignalCheck{});
@@ -201,8 +200,7 @@ PSOResult optimize_problem(
 
 
 /**
- * @brief The shared memory of a worker run, as bytes (any writable Python buffer, e.g.
- * SharedMemory.buf).
+ * @brief Pointer to the data of a writable Python buffer, e.g. SharedMemory.buf.
  */
 std::byte* get_shared_bytes(const py::buffer& memory){
     const py::buffer_info info {memory.request(true)};
@@ -211,12 +209,15 @@ std::byte* get_shared_bytes(const py::buffer& memory){
 
 
 /**
- * @brief Run one worker of a worker run. Called inside a worker process, with the GIL held the
- * whole time: the process has no other Python thread to let in.
+ * @brief Take part in a run as a worker process, see pso_workers::run_worker.
  *
- * @param vectorized True: the objective gets the points of a group at once, shape (n, d). False:
- * one point, shape (d,).
- * @return False if the run was aborted by another worker or by the main program.
+ * The GIL is held during the whole run, because a worker process has no other Python threads.
+ *
+ * @param memory Shared memory of the run.
+ * @param objective Python callable.
+ * @param vectorized If true, the objective gets all points of a group at once, shape (n, d).
+ *                   Otherwise it gets one point at a time, shape (d,).
+ * @return False if the run was aborted.
  */
 bool run_python_worker(
     const py::buffer& memory,
@@ -240,11 +241,12 @@ bool run_python_worker(
         double* values
     ){
         for(size_t k = 0; k < n; ++k){
-            //A fresh array every call, so the objective may keep or change its point.
+            //Copy the position, so the objective can keep or modify its argument.
             py::array_t<double> point(static_cast<py::ssize_t>(ndims));
             std::memcpy(point.mutable_data(), X + k * ndims, ndims * sizeof(double));
             const py::object returned {objective(point)};
             values[k] = PyFloat_AsDouble(returned.ptr());
+            //PyFloat_AsDouble returns -1 on an error, but -1 can also be a valid value.
             if(values[k] == -1.0 && PyErr_Occurred()){
                 throw py::error_already_set();
             }
@@ -256,7 +258,7 @@ bool run_python_worker(
                           : pso_workers::run_worker(shared, evaluate_points);
     }
     catch(...){
-        //Tell the other workers, or they would wait for this one forever.
+        //Stop the other workers, which would otherwise wait for this one forever.
         pso_workers::abort_run(shared);
         throw;
     }
@@ -264,7 +266,7 @@ bool run_python_worker(
 
 
 /**
- * @brief Evaluate a C++ problem from Python: points of shape (n, d) give n values.
+ * @brief Evaluate a C++ problem at several points, given as an array of shape (n, d).
  */
 template <typename Problem>
 py::array_t<double> evaluate_problem(const Problem& problem, const InputArray& points){
@@ -291,11 +293,14 @@ py::array_t<double> evaluate_problem(const Problem& problem, const InputArray& p
 
 
 /**
- * @brief Common Python interface of every C++ example problem.
+ * @brief Create the Python class of a C++ example problem, with everything the problems have in
+ * common.
  *
- * Problem(...) with keyword arguments for every parameter, readable/writable attributes,
- * evaluate(points) (shape (n, d) -> (n,)), calc_x_opt(d), f_opt and name. The same interface as the
- * Python example problems in gfo.problems.
+ * The class has the same interface as the Python problems in gfo.problems (see IProblem). The
+ * constructor and the parameters of each problem are added separately.
+ *
+ * @param doc Docstring of the class.
+ * @param fields Names of the parameters, in the order of the constructor.
  */
 template <typename Problem>
 py::class_<Problem> bind_problem(py::module_& m, const char* doc, std::vector<std::string> fields){
@@ -473,7 +478,7 @@ PYBIND11_MODULE(_pso, m){
     py::class_<PSOSettings>(
         m,
         "PSOSettings",
-        "Settings for one PSO run. Every field has a default (the original v0.1 values)."
+        "Settings for one PSO run. Every field has a default."
     )
         .def(py::init<>())
         .def_readwrite("iterations", &PSOSettings::iterations)
@@ -668,8 +673,7 @@ PYBIND11_MODULE(_pso, m){
         "Main program: the result of a finished run."
     );
 
-    //RANDOM STREAM (for tests): the engine's own random numbers, positions
-    //start ... start + count - 1.
+    //RANDOM STREAM: gives the tests access to the random numbers of the optimizer.
     m.def(
         "random_bits",
         [](unsigned long long seed, std::uint64_t start, size_t count){

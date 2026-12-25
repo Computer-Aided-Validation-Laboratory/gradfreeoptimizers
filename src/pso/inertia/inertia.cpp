@@ -1,8 +1,7 @@
 /**
  * @file inertia.cpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Inertia weight of the particle swarm optimizer (implementation): the table of methods and
- * their formulas.
+ * @brief Inertia weight methods (implementation): their parameters and formulas.
  *
  * @version 0.1
  * @date 2026-12-24
@@ -27,7 +26,8 @@ using pso_workers::round_to_cache_line;
 
 namespace {
 
-//THE METHODS: names, parameters and defaults. In the order of InertiaMethod.
+//Names, parameters and defaults of all methods. Must be in the order of InertiaMethod, because the
+//enum value is used as the index.
 const std::vector<InertiaMethodInfo> METHODS {
     {InertiaMethod::Constant, "constant", {{"weight", 0.729}}},  //Clerc-Kennedy, ensures stability.
     {InertiaMethod::Linear, "linear", {{"w_start", 0.9}, {"w_end", 0.4}}},
@@ -51,7 +51,8 @@ const std::vector<InertiaMethodInfo> METHODS {
     {InertiaMethod::Rank, "rank", {{"w_max", 0.9}, {"w_min", 0.4}}},
 };
 
-//Where each parameter is stored, in the user's settings and in the resolved ones.
+//Connects the name of a parameter with its members in InertiaSettings (given by the user) and
+//InertiaParameters (resolved), so that all parameters can be handled in one loop.
 struct ParameterField {
     std::string_view name;
     std::optional<double> InertiaSettings::* given;
@@ -76,14 +77,14 @@ constexpr ParameterField FIELDS[] {
 };
 
 /**
- * @brief The row of a method in METHODS.
+ * @brief The entry of a method in METHODS.
  */
 const InertiaMethodInfo& get_method_info(InertiaMethod method){
     return METHODS.at(static_cast<size_t>(method));
 }
 
 /**
- * @brief A parameter's name and default in a method's row.
+ * @brief Look up a parameter of a method by its name.
  *
  * @return nullptr if the method does not use this parameter.
  */
@@ -100,27 +101,27 @@ const InertiaMethodInfo::Parameter* find_parameter(
 }
 
 /**
- * @brief Whether every particle has its own inertia weight with this method.
+ * @brief Whether the method has a separate inertia weight for each particle.
  */
 bool has_particle_inertia(InertiaMethod method){
     return method == InertiaMethod::IterationFitness || method == InertiaMethod::Rank;
 }
 
 
-//RANDOM NUMBERS. The optimizer uses the run's stream from position 0 (pso_detail::first_draw), the
-//inertia weight from 2^63 on, two per iteration, and the learning method from 2^63 + 2^62
-//(learning.cpp). So the initial swarm, r1 and r2 are the same for every method.
+//RANDOM NUMBERS. Inertia weights use the run's random stream from position 2^63 on, two numbers per
+//iteration. The other parts of a run use different positions (see learning.cpp for an overview), so
+//the initial swarm and the r1 and r2 of the velocity update are the same for every inertia method.
 constexpr std::uint64_t FIRST_INERTIA_DRAW {std::uint64_t{1} << 63};
 
 /**
- * @brief The uniform random number U of an iteration, on [0, 1). Used by random and chaotic_random.
+ * @brief Uniform random number on [0, 1) of an iteration. Used by Random and ChaoticRandom.
  */
 double draw_uniform(std::uint64_t start, size_t iteration){
     return wyrand::draw_unit(start, FIRST_INERTIA_DRAW + 2 * iteration);
 }
 
 /**
- * @brief The random number the chaotic sequence starts from, if it starts or restarts at this
+ * @brief Random number on [0, 1) that starts the chaotic sequence, or restarts it at the given
  * iteration.
  */
 double draw_chaos_start(std::uint64_t start, size_t iteration){
@@ -128,11 +129,10 @@ double draw_chaos_start(std::uint64_t start, size_t iteration){
 }
 
 /**
- * @brief Next number of the chaotic sequence: the logistic map z -> 4 z (1 - z).
+ * @brief Next number of a chaotic sequence on [0, 1]: the logistic map z -> 4 z (1 - z).
  *
- * From 0, 0.25, 0.5, 0.75 and 1 it ends on a fixed number and stops being chaotic. A long sequence
- * can reach them through rounding (every z within 4e-9 of 0.5 gives exactly 1), so it then starts
- * again from a new random number.
+ * The values 0, 0.25, 0.5, 0.75 and 1 lead to a constant sequence, and rounding can produce them in
+ * long runs. The sequence then restarts from a new random number.
  */
 double advance_chaos(
     double z,
@@ -147,8 +147,7 @@ double advance_chaos(
 
 
 /**
- * @brief Average of the finite values, added up in the order of the particles. Empty if there are
- * none.
+ * @brief Mean of the finite values, or empty if there are none.
  */
 std::optional<double> calc_finite_mean(std::span<const double> values){
     double sum {0.0};
@@ -216,7 +215,7 @@ InertiaParameters resolve_inertia(const InertiaSettings& settings){
         parameters.*field.resolved = value;
     }
 
-    //Methods without these parameters have 0 here, which passes.
+    //Parameters that the method does not use are 0 and pass these checks.
     if(parameters.w_min > parameters.w_max){
         throw std::invalid_argument("Inertia: w_min must not be larger than w_max!");
     }
@@ -263,11 +262,12 @@ size_t InertiaState::memory_size(
     if(!has_particle_inertia(parameters.method)){
         return round_to_cache_line(static_cast<size_t>(std::max(iterations, 0)));
     }
-    //common_inertia, particle_inertia.
+    //common_inertia and particle_inertia.
     const size_t common {round_to_cache_line(1) + round_to_cache_line(nparticles)};
     if(parameters.method == InertiaMethod::IterationFitness){
         return common + round_to_cache_line(nparticles);
     }
+    //Rank: ranking and improved.
     return common + 2 * nparticles * (sizeof(Ranked) / sizeof(double));
 }
 
@@ -286,6 +286,7 @@ InertiaState::InertiaState(
       ),
       owned_memory(shared_memory ? 0 : memory_size(parameters_, nparticles_, iterations)){
 
+    //Place the arrays one after another in the block, in the same order as in memory_size.
     double* memory {shared_memory ? shared_memory : owned_memory.data()};
     if(!has_particle_inertia(parameters.method)){
         inertia_per_iteration = {memory, static_cast<size_t>(std::max(iterations, 0))};
@@ -310,8 +311,7 @@ InertiaState::InertiaState(
 
 void InertiaState::initialize(unsigned long long seed){
 
-    //NaN until an inertia weight is known. Iteration 0 is the burn in, it has no velocity update
-    //and so no inertia weight.
+    //NaN marks iterations without a weight. It stays for iteration 0, which has no velocity update.
     std::fill(
         inertia_per_iteration.begin(),
         inertia_per_iteration.end(),
@@ -323,7 +323,8 @@ void InertiaState::initialize(unsigned long long seed){
     const std::uint64_t start {wyrand::stream_start(seed)};
     const InertiaParameters& p {parameters};
 
-    //Write calc_inertia(t) to the inertia weight of every iteration t = 1, 2, ..., in this order.
+    //Set the weight of every iteration t = 1, 2, ... to calc_inertia(t). The order matters for the
+    //chaotic methods, where each number depends on the one before.
     auto fill_inertia = [this, iterations](auto&& calc_inertia){
         for(size_t iteration = 1; iteration < iterations; ++iteration){
             inertia_per_iteration[iteration] = calc_inertia(iteration);
@@ -373,8 +374,8 @@ void InertiaState::initialize(unsigned long long seed){
             break;
 
         case InertiaMethod::Oscillating: {
-            //k + 1.5 waves fit into the oscillating part, so it ends in a minimum and the inertia
-            //weight stays there.
+            //The period is chosen so that the oscillations end exactly at a minimum, where the
+            //weight then stays.
             const double oscillating_iterations {p.oscillating_fraction * total};
             const double period {2.0 * oscillating_iterations / (3.0 + 2.0 * p.k)};
             fill_inertia([&](size_t t){
@@ -413,14 +414,14 @@ void InertiaState::initialize(unsigned long long seed){
             break;
         }
 
-        //Nothing to prepare: calculated at the end of every iteration, for the next one.
+        //Calculated in finish_iteration.
         case InertiaMethod::SuccessRate:
         case InertiaMethod::GlobalBest:
         case InertiaMethod::IterationFitness:
             break;
 
         case InertiaMethod::Rank:
-            //No particle has a value yet, so they are ranked by their index.
+            //The particles have no values yet, so the first ranking is by index.
             common_inertia[0] = p.w_min;
             for(size_t place = 0; place < nparticles; ++place){
                 ranking[place] = {std::numeric_limits<double>::infinity(), place};
@@ -443,6 +444,7 @@ void InertiaState::finish_iteration(
 
     switch(p.method){
         case InertiaMethod::SuccessRate:
+            //After the last iteration there is no next one.
             if(next >= inertia_per_iteration.size()){
                 break;
             }
@@ -455,8 +457,7 @@ void InertiaState::finish_iteration(
             if(next >= inertia_per_iteration.size()){
                 break;
             }
-            //Without any finite value there is nothing to compare: keep exploring with the largest
-            //inertia weight.
+            //If no personal best is finite yet, use the largest weight to keep exploring.
             const std::optional<double> mean {calc_finite_mean(pbest_val)};
             inertia_per_iteration[next] =
                 p.offset - (mean ? calc_bounded_ratio(gbest_val, *mean) : 0.0);
@@ -464,8 +465,8 @@ void InertiaState::finish_iteration(
         }
 
         case InertiaMethod::IterationFitness: {
-            //Aggregation degree: 1 if the best value of this iteration equals the average one, so
-            //the swarm has gathered.
+            //Aggregation degree: similarity of the best and the mean value of this iteration. Close
+            //to 1 once the swarm has contracted.
             const std::optional<double> mean {calc_finite_mean(values)};
             double aggregation {0.0};
             if(mean){
@@ -482,14 +483,15 @@ void InertiaState::finish_iteration(
         }
 
         case InertiaMethod::Rank: {
-            //Better value first, on a tie the lower index. No two particles are equal, so there is
-            //only one possible ranking.
+            //Sort by value, and by index for equal values, so that the ranking is always unique.
             auto is_better = [](const Ranked& a, const Ranked& b){
                 return a.value < b.value || (a.value == b.value && a.particle_idx < b.particle_idx);
             };
 
-            //Most particles did not improve, and those are still in order. So take the improved
-            //ones out, sort only them ...
+            //Usually only a few particles improve, and the others are still in order. Sorting only
+            //the improved ones and merging them back in is faster than sorting everything.
+
+            //1. Split the ranking: kept particles move to the front, improved ones to improved.
             size_t n_kept {0};
             size_t n_improved {0};
             for(const Ranked entry : ranking){
@@ -504,14 +506,15 @@ void InertiaState::finish_iteration(
             if(n_improved == 0){
                 break;
             }
+            //2. Sort the improved particles.
             std::sort(
                 improved.begin(),
                 improved.begin() + static_cast<std::ptrdiff_t>(n_improved),
                 is_better
             );
 
-            //... and merge them back in, from the last place to the first, so nothing is
-            //overwritten before it is moved.
+            //3. Merge both lists, filling the ranking from the last place to the first. This way no
+            //   kept particle is overwritten before it has been moved.
             for(size_t place = nparticles; n_improved > 0; --place){
                 const bool is_kept_worse {
                     n_kept > 0 && is_better(improved[n_improved - 1], ranking[n_kept - 1])
@@ -519,7 +522,7 @@ void InertiaState::finish_iteration(
                 ranking[place - 1] = is_kept_worse ? ranking[--n_kept] : improved[--n_improved];
             }
 
-            //The best particle has rank 1, and so the smallest inertia weight.
+            //4. The weight grows with the rank: the best particle gets the smallest one.
             for(size_t place = 0; place < nparticles; ++place){
                 particle_inertia[ranking[place].particle_idx] = (p.w_max - p.w_min)
                     * static_cast<double>(place + 1) / static_cast<double>(nparticles);

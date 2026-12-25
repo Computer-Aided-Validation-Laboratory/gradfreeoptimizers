@@ -1,17 +1,19 @@
-"""How a run uses several cores: ``gfo.ParallelSettings``.
+"""Settings for runs on several cores.
 
-A run is serial unless ``gfo.pso`` gets ``parallel=``. Configure the parallel
-part first, then hand it to the optimizer::
+A run uses one core unless ``gfo.pso`` gets a ``ParallelSettings``::
 
     parallel_settings = gfo.ParallelSettings(workers=8)
     result = gfo.pso(objective, lo, hi, d=10, parallel=parallel_settings)
 
-A worker is a process with its own Python interpreter, because one interpreter
-runs Python on only one core at a time (see gfo/workers.py). Inside a worker,
-C++ threads can share the work of moving its particles.
+There are two levels of parallelism:
 
-Every setting gives exactly the same run as a serial one with the same seed,
-as long as a point's value does not depend on the other points in the call.
+- Workers are separate processes, each with its own Python interpreter. They
+  are needed to evaluate a Python objective on several cores, because one
+  interpreter runs Python code on only one core at a time (see gfo/workers.py).
+- Threads move the particles in C++. They do not speed up a Python objective.
+
+The result is the same as on one core, as long as the value of a point does not
+depend on the other points in the same call of the objective.
 """
 
 import ctypes
@@ -25,52 +27,55 @@ from gfo.constants.parallel_defaults import (
     DEFAULT_THREADS_PER_WORKER,
 )
 
-# Windows: GetLogicalProcessorInformationEx, relation "processor core".
+# Arguments and error code of the Windows function GetLogicalProcessorInformationEx.
+# This relation asks for one record per physical core.
 WINDOWS_RELATION_PROCESSOR_CORE = 0
 WINDOWS_ERROR_INSUFFICIENT_BUFFER = 122
-# Both fields at the start of every Windows record: relationship, record size.
+# Every record starts with two 4-byte fields: relation and size of the record.
 WINDOWS_RECORD_HEADER_BYTES = 8
 
 
 @dataclass(slots=True)
 class ParallelSettings:
-    """How many cores a run uses, and how they share the work.
+    """Number of processes and threads of a run.
 
-    Cores used = ``workers`` * ``threads_per_worker``. On a machine with 8
-    physical cores:
+    The number of cores used is ``workers * threads_per_worker``. Examples for a
+    machine with 8 physical cores:
 
     ===============================================  =================
     ``gfo.ParallelSettings(...)``                    workers x threads
     ===============================================  =================
     ``()``                                           8 x 1 (default)
     ``(workers=4)``                                  4 x 1
-    ``(workers=4, threads_per_worker=2)``            4 x 2 (nested)
-    ``(workers=1, threads_per_worker=8)``            1 x 8 (threads only)
+    ``(workers=4, threads_per_worker=2)``            4 x 2
+    ``(workers=1, threads_per_worker=8)``            1 x 8
     ===============================================  =================
 
-    Workers pay off for many particles or an expensive objective. For a small
-    swarm and a cheap objective, a serial run is faster.
+    Coordinating several workers takes time in every iteration. For small swarms
+    with a cheap objective, a run on one core is faster.
 
-    With one worker, the run stays in the calling process: the threads move the
-    particles, and the objective is called on one core.
+    With ``workers=1`` no extra process is started: the threads move the
+    particles, and the objective is evaluated on one core.
 
-    The built-in C++ problems (``gfo.cpp_problems``) always run in one process.
-    Only ``threads_per_worker`` applies to them, by default one thread per
-    physical core.
+    Problems from ``gfo.cpp_problems`` do not need workers, because their
+    evaluation runs on threads as well. Only ``threads_per_worker`` applies to
+    them, and its default is the number of physical cores.
 
     Attributes
     ----------
     workers : int, optional
-        Processes that share the swarm. Default: the physical cores (see
-        ``count_physical_cores``) divided by ``threads_per_worker``, at least 1.
+        Number of processes. Default: the number of physical cores divided by
+        ``threads_per_worker``, at least 1.
     threads_per_worker : int, optional
-        C++ threads that move the particles inside each worker. Default 1.
-        Several workers with several threads each need a vectorized objective.
+        Number of C++ threads that move particles in each worker. Default 1.
+        Using several workers with several threads requires a vectorized
+        objective.
     groups_per_worker : int, optional
-        Vectorized objectives with more than one worker only. The swarm is
-        split into ``workers * groups_per_worker`` groups, and each group is one
-        objective call. Default 4. More groups balance uneven workers better,
-        fewer groups mean fewer calls.
+        Only for vectorized objectives with several workers. The swarm is split
+        into ``workers * groups_per_worker`` groups, and each call of the
+        objective evaluates one group. Default 4. More groups balance the work
+        better if some calls take longer than others, fewer groups reduce the
+        number of calls.
     """
 
     workers: int | None = None
@@ -80,17 +85,17 @@ class ParallelSettings:
 
 @dataclass(slots=True)
 class ParallelLayout:
-    """What a ``ParallelSettings`` means for one run, all values resolved.
+    """Processes and threads of one run, with all defaults filled in.
 
     Attributes
     ----------
     workers : int
-        Worker processes. 1 means the run stays in the calling process.
+        Number of worker processes. With 1 the run stays in the calling process.
     threads_per_worker : int
-        C++ threads in every worker process.
+        Number of C++ threads in each worker.
     groups_per_worker : int
-        Groups per worker process the swarm is split into. 0 when the swarm is
-        not split (one process, or an objective that takes one point).
+        Number of groups per worker. 0 if groups are not used (one worker, or an
+        objective that takes one point).
     """
 
     workers: int
@@ -101,12 +106,13 @@ class ParallelLayout:
 def count_physical_cores() -> int:
     """Count the physical cores this process may use.
 
-    A core with two hardware threads (Hyper-Threading, SMT) counts once: two
-    worker processes on one core share its arithmetic units, and on a laptop
-    with 8 such cores, 16 workers were slower than 8. The standard library
-    only knows logical cores, so this reads the operating system's topology:
-    Linux /sys, Windows ``GetLogicalProcessorInformationEx``, macOS
-    ``hw.physicalcpu``. If that fails, it falls back to the logical cores.
+    Cores with two hardware threads (Hyper-Threading, SMT) count once, because
+    two workers on the same core share its arithmetic units, so using more
+    workers than physical cores is rarely faster. The standard library only
+    counts hardware threads, so the number is read from the operating system:
+    /sys on Linux, ``GetLogicalProcessorInformationEx`` on Windows and
+    ``hw.physicalcpu`` on macOS. If that fails, all hardware threads are
+    counted.
 
     Returns
     -------
@@ -116,8 +122,8 @@ def count_physical_cores() -> int:
     logical_cores: int = os.cpu_count() or 1
     try:
         if sys.platform.startswith("linux"):
-            # A core is a (package, core id) pair, and only cores this
-            # process is allowed to run on count.
+            # Core ids are only unique within a processor (package), so count pairs.
+            # sched_getaffinity lists the CPUs this process is allowed to use.
             cores: set[tuple[str, str]] = set()
             for cpu in os.sched_getaffinity(0):
                 topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
@@ -129,6 +135,7 @@ def count_physical_cores() -> int:
         if sys.platform == "win32":
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             length = ctypes.c_ulong(0)
+            # The first call fails on purpose, to get the required buffer size.
             kernel32.GetLogicalProcessorInformationEx(
                 WINDOWS_RELATION_PROCESSOR_CORE, None, ctypes.byref(length)
             )
@@ -140,7 +147,7 @@ def count_physical_cores() -> int:
             )
             if not is_ok:
                 return logical_cores
-            # One record per physical core. A record's size is its 2nd field.
+            # Count the records. They can differ in size, so read each one's size field.
             count: int = 0
             offset: int = 0
             while offset + WINDOWS_RECORD_HEADER_BYTES <= length.value:
@@ -172,21 +179,21 @@ def calc_parallel_layout(
     is_cpp_problem: bool,
     vectorized: bool,
 ) -> ParallelLayout:
-    """Check ``settings`` and resolve its defaults for one run.
+    """Check ``settings`` and fill in the defaults for one run.
 
     Inputs
     ------
     settings : ParallelSettings
-        What the user asked for.
+        The settings given by the user.
     is_cpp_problem : bool
-        Whether the objective is a built-in C++ problem (one process only).
+        Whether the objective is a problem from ``gfo.cpp_problems``.
     vectorized : bool
         Whether a Python objective takes many points per call.
 
     Returns
     -------
     ParallelLayout
-        Worker processes, threads per worker and groups per worker.
+        The number of workers, threads and groups to use.
 
     Raises
     ------

@@ -3,7 +3,7 @@
 Same problems, budget and coefficients (inertia, accelerations, velocity
 clamp), pymoo with ``adaptive=False``, ``pertube_best=False`` and uniform
 random initial positions like gfo. The two still differ in details
-(initial velocities, boundary handling, see scripts/benchmark_pymoo.py), so
+(initial velocities, boundary handling), so
 they are compared statistically over seeds, never run by run:
 
 - Problems that are solvable at this budget: gfo's success rate must not be

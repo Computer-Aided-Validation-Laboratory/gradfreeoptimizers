@@ -1,13 +1,12 @@
 """Default settings of ``gfo.pso``.
 
-They mirror the defaults of the C++ ``PSOSettings`` struct (src/pso/pso.hpp).
-tests/test_pso_api.py checks that both stay equal.
+They must be equal to the defaults of the C++ ``PSOSettings`` struct
+(src/pso/pso.hpp), which tests/test_pso_api.py checks.
 """
 
 DEFAULT_PARTICLES = 20
 DEFAULT_ITERATIONS = 100
-# Inertia and accelerations are the Clerc-Kennedy constriction values: with
-# them the swarm contracts instead of oscillating with a growing amplitude.
+# Constriction values of Clerc and Kennedy, which keep the swarm from diverging.
 DEFAULT_INERTIA = 0.729
 DEFAULT_ACCELERATION = 1.49445
 # Velocity clamp, as a fraction of the domain width.

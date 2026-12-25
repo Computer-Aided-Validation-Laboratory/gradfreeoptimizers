@@ -1,8 +1,8 @@
 /**
  * @file learning.cpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Learning method of the particle swarm optimizer (implementation): the table of methods and
- * the exemplars of CLPSO.
+ * @brief Learning methods (implementation): properties and parameters of the methods, and the
+ * choice of exemplars for CLPSO.
  *
  * @version 0.1
  * @date 2026-12-25
@@ -26,7 +26,8 @@ using pso_workers::round_to_cache_line;
 
 namespace {
 
-//THE METHODS, in the order of LearningMethod. What the entries mean: LearningMethodInfo.
+//Properties of all methods, see LearningMethodInfo. Must be in the order of LearningMethod, because
+//the enum value is used as the index.
 const std::vector<LearningMethodInfo> METHODS {
     {.method = LearningMethod::Standard,
      .name = "standard",
@@ -44,7 +45,8 @@ const std::vector<LearningMethodInfo> METHODS {
      .reads_other_bests = true},
 };
 
-//Where each parameter is stored, in the user's settings and in the resolved ones.
+//Connects the name of a parameter with its members in LearningSettings (given by the user) and
+//LearningParameters (resolved), so that all parameters can be handled in one loop.
 struct ParameterField {
     std::string_view name;
     std::optional<double> LearningSettings::* given;
@@ -57,37 +59,41 @@ constexpr ParameterField FIELDS[] {
 };
 
 /**
- * @brief Number of doubles that hold count 4-byte numbers.
+ * @brief Number of doubles that take up as much memory as count 4-byte integers.
  */
 constexpr size_t count_doubles(size_t count){
     return (count + 1) / 2;
 }
 
 
-//RANDOM NUMBERS. The swarm uses the run's stream from position 0 (pso_detail::first_draw), the
-//inertia weight from 2^63, and the learning method from 2^63 + 2^62. Every (iteration, particle)
-//has its own cell of 3 ndims + 2 numbers there:
-//      3 d         learn from another particle in dimension d?
-//      3 d + 1, 2  the two candidates of the tournament
-//      3 ndims     the dimension, and
-//      3 ndims + 1 the particle to follow in it, if no dimension learns from another particle.
-//Numbers that are not needed are never calculated. In extremely long runs the positions reach the
-//end of the stream and go on from its start. That uses numbers twice, but the run stays
+//RANDOM NUMBERS. All parts of a run share one random stream, each starting at its own position:
+//      0            swarm and velocity updates (pso_detail::first_draw)
+//      2^63         inertia weights (inertia.cpp)
+//      2^63 + 2^62  learning method
+//Here every (iteration, particle) pair has 3 * ndims + 2 consecutive numbers:
+//      3 * d        whether to learn from another particle in dimension d
+//      3 * d + 1    first candidate for dimension d
+//      3 * d + 2    second candidate for dimension d
+//      3 * ndims    dimension used if no dimension learns from another particle ...
+//      3 * ndims + 1    ... and the particle to learn from in it
+//Positions wrap around at 2^64. Extremely long runs therefore use some numbers twice, but stay
 //reproducible.
 constexpr std::uint64_t FIRST_LEARNING_DRAW {(std::uint64_t{1} << 63) + (std::uint64_t{1} << 62)};
 
 /**
- * @brief Turn a uniform random number on [0, 1) into a whole number from 0 to count - 1.
+ * @brief Convert a uniform random number on [0, 1) to an index from 0 to count - 1.
  */
 size_t scale_to_index(double uniform, size_t count){
     return static_cast<size_t>(uniform * static_cast<double>(count));
 }
 
 /**
- * @brief A random particle other than particle_idx.
+ * @brief Choose a random particle other than particle_idx, all with the same probability.
  *
- * Picks one of the n - 1 others by its place in the list without particle_idx. No number is ever
- * rejected and drawn again, so every choice needs exactly one.
+ * Draws a place in the list of the other nparticles - 1 particles. Places from particle_idx on
+ * belong to the particle one index higher, because particle_idx is missing from the list.
+ *
+ * @param uniform Random number on [0, 1).
  */
 size_t pick_other(
     double uniform,
@@ -102,8 +108,10 @@ size_t pick_other(
 }
 
 /**
- * @brief A random particle other than particle_idx and rival. The same idea with two particles
- * missing from the list.
+ * @brief Choose a random particle other than particle_idx and rival, all with the same probability.
+ *
+ * Works like pick_other, with two particles missing from the list. The lower index must be skipped
+ * first.
  */
 size_t pick_third(
     double uniform,
@@ -176,8 +184,8 @@ LearningParameters resolve_learning(const LearningSettings& settings){
         parameters.*field.resolved = value;
     }
 
-    //Methods without these parameters have 0 here, which passes. The gap has to fit into the 4-byte
-    //counter.
+    //Parameters that the method does not use are 0 and pass these checks. The upper limit keeps the
+    //gap within the range of the 4-byte counter.
     if(parameters.refreshing_gap < 0.0
        || parameters.refreshing_gap != std::floor(parameters.refreshing_gap)
        || parameters.refreshing_gap > 1e9){
@@ -244,6 +252,7 @@ LearningState::LearningState(
         return;
     }
 
+    //Place the arrays one after another in the block, in the same order as in memory_size.
     double* memory {shared_memory ? shared_memory : owned_memory.data()};
     learning_probability = {memory, nparticles};
     memory += round_to_cache_line(nparticles);
@@ -258,10 +267,11 @@ void LearningState::initialize(){
         return;
     }
 
-    //Pc rises from pc_min for the first particle to pc_max for the last, slowly at first. So most
-    //particles rely on their own best, and a few learn a lot from others. The paper counts
-    //particles from 1 and has i - 1 here, particle_idx starts at 0. nparticles - 1 is never 0: a
-    //swarm smaller than min_particles is rejected before the run (validate_and_build_bounds).
+    //Pc = pc_min + (pc_max - pc_min) (exp(10 i / (n - 1)) - 1) / (exp(10) - 1), with i = 0 for the
+    //first particle. The paper counts particles from 1 and has i - 1 instead. The curve rises
+    //slowly at first, so most particles rely on their own best and only the last ones learn much
+    //from others. n - 1 is never 0: validate_and_build_bounds rejects swarms smaller than
+    //min_particles.
     const double last {static_cast<double>(nparticles - 1)};
     for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
         const double rise {
@@ -272,7 +282,7 @@ void LearningState::initialize(){
             parameters.pc_min + (parameters.pc_max - parameters.pc_min) * rise;
     }
 
-    //Until iteration 1 everybody follows itself.
+    //Every particle is its own exemplar until the first choice in iteration 1.
     std::fill(stuck_iterations.begin(), stuck_iterations.end(), 0u);
     for(size_t index = 0; index < exemplars.size(); ++index){
         exemplars[index] = static_cast<std::uint32_t>(index / ndims);
@@ -287,7 +297,7 @@ void LearningState::choose_exemplars(
     std::uint64_t stream_start
 ){
 
-    //This particle's random numbers in this iteration: draw(0) ... draw(3 ndims + 1).
+    //draw(k) is random number k of this particle in this iteration, see FIRST_LEARNING_DRAW.
     const std::uint64_t numbers_per_cell {3 * static_cast<std::uint64_t>(ndims) + 2};
     const std::uint64_t cell {
         wyrand::calc_cell(static_cast<std::uint64_t>(iteration), particle_idx)
@@ -304,8 +314,8 @@ void LearningState::choose_exemplars(
     for(size_t d = 0; d < ndims; ++d){
         size_t exemplar {particle_idx};
         if(draw(3 * d) < probability){
-            //Tournament: two different other particles, the one with the better personal best wins.
-            //The second one on a tie.
+            //Tournament: of two random other particles, take the one with the better personal best.
+            //On a tie the second one wins.
             const double uniform1 {draw(3 * d + 1)};
             const double uniform2 {draw(3 * d + 2)};
             const size_t candidate1 {pick_other(uniform1, nparticles, particle_idx)};
@@ -321,8 +331,8 @@ void LearningState::choose_exemplars(
         own_exemplars[d] = static_cast<std::uint32_t>(exemplar);
     }
 
-    //Everybody has to learn something from somebody else: one random dimension follows one random
-    //other particle.
+    //Every particle must learn from at least one other particle. If none was chosen, use a random
+    //other particle in one random dimension.
     if(!learns_from_others){
         const size_t d {scale_to_index(draw(3 * ndims), ndims)};
         const size_t other {pick_other(draw(3 * ndims + 1), nparticles, particle_idx)};

@@ -32,8 +32,8 @@ from enum import Enum
 class EAlgorithm(Enum):
     """Optimizer variants with measured validation targets."""
 
-    # Standard PSO, global best topology, Clerc-Kennedy coefficients: the
-    # original specklemimic algorithm (gfo.pso with its defaults).
+    # Standard PSO: global best topology and Clerc-Kennedy coefficients, the
+    # defaults of gfo.pso.
     STANDARD_GBEST = "standard_gbest"
 
 
@@ -168,9 +168,8 @@ class ValidationTargets:
 
 
 #### STANDARD PSO, GLOBAL BEST ####
-# Measured on 2026-11-18 with the v0.1 engine (seed_seq + mt19937_64 RNG).
-# Re-checked on 2026-12-04 with the wyrand engine: every target still passes
-# with the margins below unchanged.
+# Measured on 2026-11-18, still valid for the random number generator introduced on
+# 2026-12-04 (wyrand).
 STANDARD_GBEST_TARGETS = ValidationTargets(
     # Measured on 20 seeds: every case solved 19 or 20 times out of 20,
     # Griewank 2D 12 of 20 (a local minimum at 7.4e-3 next to the global

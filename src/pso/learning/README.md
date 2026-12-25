@@ -1,6 +1,6 @@
 # `src/pso/learning`: what a particle learns from
 
-A particle is pulled towards points that worked well before. This folder decides which points those are. Every method fills the same two slots of the velocity update:
+A particle is pulled towards points that worked well before. This folder decides which points those are. The velocity update has two targets, one for the cognitive and one for the social influence, and a learning method decides what they are:
 
 $$
 v_{ik} \leftarrow w\, v_{ik} + c_1 r_1 \left(\textbf{learn from} - u_{ik}\right) + c_2 r_2 \left(\textbf{social pull} - u_{ik}\right)
@@ -163,7 +163,7 @@ One iteration on a cheap objective (shifted Sphere), in µs. Median of 5 rounds 
 
 ### The regulator
 
-`pso_detail::update_particle` in `pso.hpp` looks at the method once per particle and decides what goes into the two slots. `move_particle` does the rest, and is the same for every method. The compiler builds a separate version of it for each combination of slots, so an empty slot costs nothing and there is no check per dimension.
+`pso_detail::update_particle` in `pso.hpp` looks at the method once per particle and chooses the two targets. `move_particle` does the rest, and is the same for every method. The compiler builds a separate version of it for each combination of targets, so a missing target costs nothing and there is no check per dimension.
 
 ### Finding an exemplar's coordinate
 
@@ -227,7 +227,7 @@ This is made to be extended. First fill in the facts, then write the `case`.
 **Every new method:**
 
 1. Add a value to `LearningMethod` (`learning.hpp`), and a row to `METHODS` (`learning.cpp`) at the same place in the order. The row says what the method needs: its parameters, the smallest swarm, whether it has a social pull, whether it uses exemplars, and whether particles read the personal bests of others. The two phases, the memory, the shared memory of the workers and the checks follow from that.
-2. Add a `case` to `update_particle` (`pso.hpp`) that fills the two slots.
+2. Add a `case` to `update_particle` (`pso.hpp`) that chooses the two targets.
 3. Add the name to `LearningMethod` in `gfo/learning_settings.py` and to the table in its docstring.
 4. Write the rule again, independently, in `tests/reference_learning.py`, test it like CLPSO in `tests/test_pso_learning.py`, and describe it here.
 

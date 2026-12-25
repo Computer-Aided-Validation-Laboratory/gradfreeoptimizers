@@ -1,18 +1,15 @@
 """Default settings of ``gfo.ParallelSettings``.
 
-The number of workers has no constant: by default it follows from the physical
-cores of the machine, see ``gfo.parallel_settings.count_physical_cores``.
+The default number of workers is not a constant: it depends on the number of
+physical cores, see ``gfo.parallel_settings.count_physical_cores``.
 """
 
-# Vectorized Python objective: the swarm is split into workers * this many
-# groups, and a worker evaluates one group per call. More groups even out
-# workers that are slowed down (uneven objective cost, other programs), and
-# keep numpy's temporary arrays small enough for a core's cache. Fewer groups
-# mean fewer calls, and every call has a fixed cost. 4 costs little for cheap
-# objectives and was the fastest for the most expensive one measured.
+# Number of groups per worker that the swarm is split into, for vectorized Python
+# objectives. A worker evaluates one group per call. More groups balance the work
+# better if some calls take longer, and keep temporary arrays small enough for the
+# cache. Fewer groups reduce the number of calls, each of which has a fixed cost.
 DEFAULT_GROUPS_PER_WORKER = 4
 
-# C++ threads per worker process. 1 gives every core its own process, usually
-# the fastest way to split the cores. More threads per worker mean fewer
-# processes, and so less memory.
+# Number of C++ threads per worker. One process per core is usually the fastest. More
+# threads with fewer processes need less memory.
 DEFAULT_THREADS_PER_WORKER = 1

@@ -1,16 +1,15 @@
-"""How the inertia weight changes during a run: ``gfo.InertiaSettings``.
+"""Settings for the inertia weight of the particle swarm optimizer.
 
-The inertia weight w is the factor on a particle's previous velocity. A large
-one keeps the swarm exploring, a small one lets it settle. ``gfo.pso`` keeps it
-constant unless ``inertia=`` gets settings instead of a number. Configure them
-first, then hand them to the optimizer::
+The inertia weight w scales a particle's previous velocity. A large weight
+makes the swarm explore, a small one makes it converge. ``gfo.pso`` takes
+either a number, for a constant weight, or an ``InertiaSettings``::
 
     inertia_settings = gfo.InertiaSettings("linear", w_start=0.9, w_end=0.4)
     result = gfo.pso(objective, lo, hi, d=10, inertia=inertia_settings)
 
-The formulas are in C++ (src/pso/inertia/), and so are the names, parameters
-and defaults of the methods. src/pso/inertia/README.md describes every method
-and when to use it.
+The methods are implemented in C++ (src/pso/inertia/), which also defines
+their names, parameters and defaults. src/pso/inertia/README.md has the
+formulas and advice on when to use which method.
 """
 
 from dataclasses import dataclass, fields
@@ -38,14 +37,13 @@ InertiaMethod = Literal[
 
 @dataclass(slots=True)
 class InertiaSettings:
-    """How the inertia weight is set in every iteration.
+    """Method for the inertia weight, with its parameters.
 
-    ``method`` picks the rule, and the other settings belong to it. Leave a
-    setting out to use the method's default. A setting that the method does not
-    use is an error. ``gfo.InertiaSettings()`` is the constant default, the same
-    as not using ``inertia=`` at all.
+    Parameters left at ``None`` get the default of the method. Setting a
+    parameter that the method does not use is an error. The default,
+    ``gfo.InertiaSettings()``, is a constant weight of 0.729.
 
-    Weights that follow a fixed curve over the run:
+    Methods that follow a fixed curve over the run:
 
     =========================  ==============================================
     ``method``                 settings (defaults)
@@ -61,7 +59,7 @@ class InertiaSettings:
                                ``oscillating_fraction`` (0.75)
     =========================  ==============================================
 
-    Random weights, drawn from the run's seed:
+    Random methods, reproducible from the seed of the run:
 
     =========================  ==============================================
     ``method``                 settings (defaults)
@@ -71,7 +69,7 @@ class InertiaSettings:
     ``chaotic_random``         none, between 0 and 1
     =========================  ==============================================
 
-    Weights that react to the swarm:
+    Adaptive methods, which depend on the state of the swarm:
 
     =========================  ==============================================
     ``method``                 settings (defaults)
@@ -83,37 +81,38 @@ class InertiaSettings:
     ``rank``                   ``w_max`` (0.9), ``w_min`` (0.4)
     =========================  ==============================================
 
-    ``global_best`` and ``iteration_fitness`` compare objective values by their
-    ratio, smaller magnitude over larger magnitude. It is always between 0 and
-    1, also for negative values (two values of opposite sign give 0). But it
-    depends on where zero is: adding a constant to the objective changes the
-    run, which no other method does.
+    ``global_best`` and ``iteration_fitness`` depend on ratios of objective
+    values, calculated as smaller magnitude over larger magnitude (0 for values
+    of opposite sign). With these two methods, adding a constant to the
+    objective changes the run.
 
     Attributes
     ----------
     method : str
         Name of the method, see the tables (default ``"constant"``).
     weight : float, optional
-        The constant weight.
+        The weight, for ``constant``.
     w_start, w_end : float, optional
-        Weight at the start and at the end of the run. ``w_start < w_end``
-        gives an increasing weight.
+        Weight at the start and at the end of the run. ``w_start`` may be
+        smaller than ``w_end``.
     w_min, w_max : float, optional
-        Smallest and largest weight. For ``exponential_regulated`` they only
-        enter the formula, the weight does not stay between them.
+        Smallest and largest weight. For ``exponential_regulated`` they are only
+        parameters of the formula, not limits of the weight.
     d1, d2 : float, optional
         Shift and speed of the ``exponential_regulated`` decrease.
     k : int, optional
-        ``oscillating`` runs through k + 1.5 waves.
+        Number of waves of ``oscillating``, which are k + 1.5.
     oscillating_fraction : float, optional
-        Part of the run that oscillates. After it the weight stays at ``w_min``.
+        Fraction of the run in which ``oscillating`` oscillates, in (0, 1].
+        The weight is ``w_min`` afterwards.
     offset : float, optional
         Largest weight of ``global_best``.
     w_initial : float, optional
-        Weight of ``iteration_fitness`` without its two corrections.
+        Weight of ``iteration_fitness`` before the corrections by ``alpha`` and
+        ``beta``.
     alpha, beta : float, optional
-        ``iteration_fitness``: how much a particle's fast improvement lowers its
-        weight, and how much a gathered swarm raises it.
+        ``iteration_fitness``: how much the weight is lowered for a particle
+        that improves quickly, and raised when the swarm has contracted.
     """
 
     method: InertiaMethod = "constant"
@@ -133,9 +132,10 @@ class InertiaSettings:
 
 
 def build_cpp_inertia(inertia: float | InertiaSettings) -> _pso.InertiaSettings:
-    """Turn the ``inertia`` argument of ``gfo.pso`` into the C++ settings.
+    """Convert the ``inertia`` argument of ``gfo.pso`` to the C++ settings.
 
-    C++ fills in the defaults and checks the values when the run starts.
+    Only types and the method name are checked here. The C++ optimizer checks
+    the values and fills in the defaults when the run starts.
 
     Inputs
     ------
@@ -150,7 +150,8 @@ def build_cpp_inertia(inertia: float | InertiaSettings) -> _pso.InertiaSettings:
     Raises
     ------
     TypeError
-        If ``inertia`` is neither, or one of its values is not a number.
+        If ``inertia`` is neither a number nor an ``InertiaSettings``, or one of
+        its parameters is not a number.
     ValueError
         If there is no method with this name.
     """

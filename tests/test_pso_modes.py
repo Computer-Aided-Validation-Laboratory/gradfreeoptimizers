@@ -110,11 +110,10 @@ def test_results_do_not_depend_on_threads(mode: str) -> None:
 
 
 def test_same_seed_reproduces_and_other_seeds_differ() -> None:
-    """The seed fully determines a run, and both of its 32-bit halves matter.
+    """The seed fully determines a run, and all of its 64 bits matter.
 
-    The engine splits the 64-bit seed into two 32-bit words, so seeds that
-    differ only in their upper bits (2**32, 2**40 + 1, 2**63) must still give
-    different runs.
+    Seeds that differ only in their upper bits (2**32, 2**40 + 1, 2**63) must
+    give different runs.
     """
     problem = gfo.problems.Rastrigin()
 

@@ -1,16 +1,14 @@
 /**
  * @file pso_diagnostics.hpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Everything a PSO run reports: timings, console output and output files.
+ * @brief Timings, console output and output files of a PSO run.
  *
- * Kept out of the optimizer loop in pso.hpp, so that the loop reads as the algorithm:
- *  - PSODiagnostics: time spent in each section of a run, returned in PSOResult.
+ *  - PSODiagnostics: time spent in each part of a run, returned in PSOResult.
  *  - Console output: start banner, progress lines, diagnostics lines, end summary and the final
  *    diagnostics table.
- *  - Output files in <run_dir>/<optimizer_dir>/: history.csv and domain.csv (save_history),
- *    loss.csv (save_loss).
+ *  - Output files in <run_dir>/<optimizer_dir>/: history.csv, domain.csv and loss.csv.
  *
- * None of this changes what the optimizer computes.
+ * None of these functions affect the results of a run.
  *
  * @version 0.1
  * @date 2026-12-10
@@ -31,47 +29,51 @@ struct PSOSettings;  //pso.hpp
 
 
 /**
- * @brief Time spent in each section of a run.
+ * @brief Time spent in each part of a run, in seconds.
  *
- * The wall times (all *_s fields except the thread times) are always measured, they cost a couple
- * of clock reads per iteration. The per-call thread times are only measured with diagnostics on,
- * because they need clock reads for every particle.
+ * Wall times are always measured. Times per thread are only measured with PSOSettings::diagnostics,
+ * because they read the clock several times for every particle. Some fields depend on the kind of
+ * objective: "C++" evaluates one point (run_pso), "batch" the whole swarm (run_pso_batch).
  */
 struct PSODiagnostics {
-    double total_s {0.0};  //Whole run, from the call to the return.
-    double setup_s {0.0};  //Validation, allocation and swarm initialization.
-    //Wall time in the particle loop(s). C++ objective: update + objective. Batch objective: update
-    //only.
+    double total_s {0.0};  //Whole run.
+    double setup_s {0.0};  //Input checks, memory allocation and initialization.
+    //Loop over the particles. C++: move and evaluate. Batch: only move.
     double swarm_s {0.0};
-    //Batch objective only: wall time of the batch calls (including copying data in and out).
+    //Batch only: calls of the objective, including the conversion of the data.
     double evaluate_s {0.0};
-    //Batch objective: time inside the objective itself. C++ objective (diagnostics only): summed
-    //over all threads.
+    //Evaluation itself. C++: summed over all threads, only with diagnostics. Batch: as reported by
+    //the objective.
     double objective_s {0.0};
-    //Diagnostics only, C++ objective: particle update time summed over all threads. Batch
-    //objective: equals swarm_s.
+    //Moving the particles. C++: summed over all threads, only with diagnostics. Batch: equal to
+    //swarm_s.
     double update_s {0.0};
-    //Personal and global best bookkeeping outside the particle loop.
-    double best_s {0.0};
+    double best_s {0.0};        //Updating the bests and inertia weights after the particle loop.
     double output_s {0.0};      //Writing files and printing to the console.
     long long evaluations {0};  //Number of objective evaluations.
-    int threads {1};            //Threads used for the particle loop.
-    bool batch {false};         //True if the run used a batch objective.
-    //True if objective_s/update_s hold per-call thread times (C++ objective with diagnostics on).
-    bool thread_times {false};
+    int threads {1};            //Number of threads of the particle loop.
+    bool batch {false};         //Whether the run used a batch objective.
+    bool thread_times {false};  //Whether objective_s and update_s are sums over all threads.
 
     PSODiagnostics() = default;
 
-    //Timings of a run with this many threads and this objective type. Per-call thread times are
-    //measured for a C++ objective with diagnostics on.
+    /**
+     * @brief Create timings that are all zero.
+     *
+     * @param threads_ Number of threads of the particle loop.
+     * @param batch_ Whether the run uses a batch objective.
+     * @param diagnostics Whether PSOSettings::diagnostics is on.
+     */
     PSODiagnostics(int threads_, bool batch_, bool diagnostics)
         : threads(threads_),
           batch(batch_),
           thread_times(!batch_ && diagnostics){
     }
 
-    //Zero every time and the evaluation count, keeping threads, batch and thread_times (for a
-    //diagnostics window).
+    /**
+     * @brief Reset all times and the number of evaluations. The description of the run (threads,
+     * batch, thread_times) is kept.
+     */
     void reset_times(){
         *this = PSODiagnostics(threads, batch, thread_times);
     }
@@ -87,7 +89,7 @@ inline double seconds_between(Clock::time_point start, Clock::time_point end){
 }
 
 /**
- * @brief Time spent in each section of one iteration, added to a PSODiagnostics with add_iteration.
+ * @brief Time spent in each part of one iteration. See PSODiagnostics for the fields.
  */
 struct IterationTimes {
     double swarm_s {0.0};
@@ -98,7 +100,7 @@ struct IterationTimes {
     double output_s {0.0};
 };
 
-//Add one iteration's times and its evaluations (one per particle) to a running total.
+//Add the times of one iteration and its nparticles evaluations to total.
 void add_iteration(
     PSODiagnostics& total,
     const IterationTimes& times,
@@ -106,9 +108,9 @@ void add_iteration(
 );
 
 
-//CONSOLE OUTPUT. Every function leaves std::cout's number formatting as it found it.
+//CONSOLE OUTPUT. The number format of std::cout is restored after every function.
 
-//Banner with every setting, printed before the first iteration.
+//Banner with the settings, printed before the first iteration.
 void print_start_banner(
     const PSOSettings& settings,
     size_t ndims,
@@ -117,14 +119,15 @@ void print_start_banner(
     const std::filesystem::path& output_folder
 );
 
-//Progress line of one iteration (verbose).
+//Progress line of one iteration, for PSOSettings::verbose.
 void print_iteration_line(
     int iteration,
     double gbest_val,
     double elapsed_ms
 );
 
-//Diagnostics line of the iterations first_iteration ... last_iteration, whose times are in window.
+//Diagnostics line for the iterations first_iteration ... last_iteration, with their times in
+//window.
 void print_diagnostics_window(
     const PSODiagnostics& window,
     int first_iteration,
@@ -132,7 +135,7 @@ void print_diagnostics_window(
     double gbest_val
 );
 
-//Where a file was saved.
+//Line with the path of a saved file.
 void print_saved_file(const std::string& what, const std::filesystem::path& file);
 
 //Summary after the last iteration: best value and position, evaluations, total time.
@@ -143,22 +146,22 @@ void print_end_summary(
     double total_s
 );
 
-//Final table of where the time went (diagnostics).
+//Final table with the time spent in each part, for PSOSettings::diagnostics.
 void print_diagnostics_table(const PSODiagnostics& stats, int iterations);
 
 
-//OUTPUT FILES. Every function creates the folder if needed and throws std::runtime_error if a file
+//OUTPUT FILES. The folder is created if needed. All functions throw std::runtime_error if a file
 //cannot be opened.
 
 inline constexpr const char* HISTORY_FILENAME {"history.csv"};
 inline constexpr const char* DOMAIN_FILENAME {"domain.csv"};
 inline constexpr const char* LOSS_FILENAME {"loss.csv"};
 
-//Open history.csv and write its header: iteration, particle, x0 ... x{ndims-1}, f.
+//Create history.csv and write its header: iteration, particle, x0 ... x{ndims-1}, f.
 std::ofstream open_history_file(const std::filesystem::path& folder, size_t ndims);
 
-//Append one iteration to history.csv: one row per particle, physical coordinates (row-major
-//nparticles x ndims) and values.
+//Append one iteration to history.csv, one row per particle. xphys holds the positions in physical
+//coordinates (row-major, nparticles x ndims) and fvals their objective values.
 void append_history(
     std::ofstream& file,
     int iteration,
@@ -167,14 +170,14 @@ void append_history(
     size_t ndims
 );
 
-//Write domain.csv: one row per dimension, dim, lo, hi.
+//Write the bounds to domain.csv, one row per dimension: dim, lo, hi.
 void write_domain_csv(
     const std::filesystem::path& folder,
     const std::vector<double>& lo,
     const std::vector<double>& hi
 );
 
-//Write loss.csv (iteration, f: the global best after every iteration) and return its path.
+//Write the global best value after every iteration to loss.csv (iteration, f). Returns its path.
 std::filesystem::path write_loss_csv(
     const std::filesystem::path& folder,
     const std::vector<double>& loss_history
