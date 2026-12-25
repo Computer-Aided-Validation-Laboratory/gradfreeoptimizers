@@ -254,6 +254,7 @@ py::class_<Problem> bind_problem(py::module_& m, const char* doc, std::vector<st
 std::string settings_repr(const PSOSettings& s){
     std::ostringstream out;
     out << "PSOSettings(iterations=" << s.iterations << ", particles=" << s.particles << ", inertia=" << describe_inertia(s.inertia)
+        << ", learning=" << describe_learning(s.learning)
         << ", acceleration1=" << s.acceleration1 << ", acceleration2=" << s.acceleration2
         << ", max_velocity_rate=" << s.max_velocity_rate << ", initial_velocity_rate=" << s.initial_velocity_rate
         << ", seed=" << s.seed << ", default_bounds=" << (s.default_bounds ? "True" : "False")
@@ -315,12 +316,31 @@ PYBIND11_MODULE(_pso, m){
         return methods;
     }, "Every inertia method: {name: {parameter: default}}.");
 
+    //LEARNING (used by gfo/learning_settings.py).
+    py::class_<LearningSettings>(m, "LearningSettings", "What a particle learns from. A parameter that is None gets the method's default.")
+        .def(py::init([](const std::string& method){ return LearningSettings(find_learning_method(method)); }), py::arg("method"))
+        .def_property_readonly("method", [](const LearningSettings& s){ return get_learning_info(s.method).name; })
+        .def_readwrite("refreshing_gap", &LearningSettings::refreshing_gap)
+        .def_readwrite("pc_min", &LearningSettings::pc_min)
+        .def_readwrite("pc_max", &LearningSettings::pc_max)
+        .def("__repr__", [](const LearningSettings& s){ return "LearningSettings(" + describe_learning(s) + ")"; });
+    m.def("learning_methods", []{
+        py::dict methods;
+        for(const auto& info : get_learning_methods()){
+            py::dict parameters;
+            for(const auto& parameter : info.parameters) parameters[py::str(parameter.name)] = parameter.default_value;
+            methods[py::str(info.name)] = parameters;
+        }
+        return methods;
+    }, "Every learning method: {name: {parameter: default}}.");
+
     //SETTINGS.
     py::class_<PSOSettings>(m, "PSOSettings", "Settings for one PSO run. Every field has a default (the original v0.1 values).")
         .def(py::init<>())
         .def_readwrite("iterations", &PSOSettings::iterations)
         .def_readwrite("particles", &PSOSettings::particles)
         .def_readwrite("inertia", &PSOSettings::inertia)
+        .def_readwrite("learning", &PSOSettings::learning)
         .def_readwrite("acceleration1", &PSOSettings::acceleration1)
         .def_readwrite("acceleration2", &PSOSettings::acceleration2)
         .def_readwrite("max_velocity_rate", &PSOSettings::max_velocity_rate)

@@ -26,6 +26,7 @@ Contents:
 
 - ``gfo.pso``: the particle swarm optimizer.
 - ``gfo.InertiaSettings``: how the inertia weight changes during a run.
+- ``gfo.LearningSettings``: what a particle learns from (standard or CLPSO).
 - ``gfo.ParallelSettings``: how a run uses several cores.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
 - ``gfo.cpp_problems``: the same problems in C++, passed to ``gfo.pso`` directly.
@@ -48,6 +49,7 @@ except ImportError as exc:
 
 from gfo import problems
 from gfo.inertia_settings import InertiaSettings
+from gfo.learning_settings import LearningSettings
 from gfo.optimizer import CppProblem, pso
 from gfo.parallel_settings import ParallelSettings
 
@@ -65,6 +67,7 @@ __all__ = [
     "OPENMP",
     "CppProblem",
     "InertiaSettings",
+    "LearningSettings",
     "PSODiagnostics",
     "PSOResult",
     "PSOSettings",

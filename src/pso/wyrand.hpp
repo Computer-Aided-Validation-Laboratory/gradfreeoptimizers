@@ -66,4 +66,11 @@ inline double draw_unit(std::uint64_t start, std::uint64_t k){
     return static_cast<double>(draw_bits(start, k) >> 11) * 0x1.0p-53;
 }
 
+//Number of the cell that belongs to a pair (block, particle): Cantor's pairing, (b + j)(b + j + 1) / 2 + j. Every pair gets a
+//different one, whatever the swarm size and the iteration count. The numbers of a cell sit next to each other in the stream.
+inline std::uint64_t calc_cell(std::uint64_t block, std::uint64_t particle_idx){
+    const std::uint64_t diagonal {block + particle_idx};
+    return diagonal * (diagonal + 1) / 2 + particle_idx;   //diagonal * (diagonal + 1) is even: exact.
+}
+
 } //namespace wyrand

@@ -10,7 +10,6 @@ new method cannot be forgotten: without a formula in reference_inertia.py its
 tests fail.
 """
 
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import get_args
@@ -23,10 +22,15 @@ from gfo import _pso
 from gfo.constants import pso_defaults
 from gfo.inertia_settings import InertiaMethod
 from pso_testing import (
+    PARALLEL_LAYOUTS,
     UNIT_HI,
     UNIT_LO,
     SwarmRecorder,
+    assert_same_result,
     calc_swarm_steps,
+    evaluate_many_uneven,
+    evaluate_many_with_ties,
+    evaluate_one,
     evaluate_unit_rastrigin,
     find_velocity_violations,
     record_unit_run,
@@ -261,42 +265,6 @@ def test_a_frozen_chaotic_sequence_starts_again() -> None:
 
 
 #### THE SAME RUN ON ANY NUMBER OF CORES ####
-
-
-def evaluate_many_uneven(points: np.ndarray) -> np.ndarray:
-    """Some groups are slow, so workers get out of step."""
-    if points[0, 0] > 0.5:
-        time.sleep(0.0005)
-    return np.sum(points * points - 5.0 * np.cos(6.0 * points), axis=1)
-
-
-def evaluate_many_with_ties(points: np.ndarray) -> np.ndarray:
-    """Few distinct values, some negative: ranks need the tie rule."""
-    return np.sum(np.round(np.abs(points)), axis=1) - 4.0
-
-
-def evaluate_one(x: np.ndarray) -> float:
-    """An objective that takes one point."""
-    return float(np.sum(x * x - 5.0 * np.cos(6.0 * x)))
-
-
-PARALLEL_LAYOUTS = {
-    "threads": gfo.ParallelSettings(workers=1, threads_per_worker=3),
-    "workers_2": gfo.ParallelSettings(workers=2),
-    "workers_7": gfo.ParallelSettings(workers=7),
-    "nested": gfo.ParallelSettings(workers=2, threads_per_worker=2),
-}
-
-
-def assert_same_result(result: gfo.PSOResult, expected: gfo.PSOResult) -> None:
-    """Loss history, best point and weights are bit for bit the same."""
-    np.testing.assert_array_equal(result.loss_history, expected.loss_history)
-    np.testing.assert_array_equal(result.best_pos, expected.best_pos)
-    assert result.best_val == expected.best_val
-    if expected.inertia_history is None:
-        assert result.inertia_history is None
-    else:
-        np.testing.assert_array_equal(result.inertia_history, expected.inertia_history)
 
 
 @pytest.mark.parametrize("layout", list(PARALLEL_LAYOUTS))

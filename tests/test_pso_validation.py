@@ -28,6 +28,8 @@ import gfo
 from pso_testing import SwarmRecorder
 from tolerances import ROUNDING_ATOL
 from validation_targets import (
+    COMPREHENSIVE_ITERATIONS,
+    COMPREHENSIVE_SOLVED_CASES,
     VALIDATION_TARGETS,
     EAlgorithm,
     HardCase,
@@ -48,8 +50,13 @@ def calc_swarm_size(d: int) -> int:
     return 20 + 2 * d
 
 
-def calc_errors(name: str, d: int, iterations: int = ITERATIONS) -> np.ndarray:
-    """Final error of the C++ problem ``name`` for every seed in SEEDS."""
+def calc_errors(
+    name: str, d: int, iterations: int = ITERATIONS, **settings: object
+) -> np.ndarray:
+    """Final error of the C++ problem ``name`` for every seed in SEEDS.
+
+    ``settings`` are further arguments of gfo.pso, none for the default run.
+    """
     problem = getattr(gfo.cpp_problems, name)()
     errors = [
         gfo.pso(
@@ -60,6 +67,7 @@ def calc_errors(name: str, d: int, iterations: int = ITERATIONS) -> np.ndarray:
             n_particles=calc_swarm_size(d),
             iterations=iterations,
             seed=seed,
+            **settings,
         ).best_val
         - problem.f_opt
         for seed in SEEDS
@@ -97,6 +105,35 @@ def test_hard_problems_stay_within_the_expected_error(case: HardCase) -> None:
     the median error catches a real loss of performance instead.
     """
     assert np.median(calc_errors(case.problem, case.d)) < case.max_median
+
+
+@pytest.mark.parametrize(
+    "case",
+    COMPREHENSIVE_SOLVED_CASES,
+    ids=[f"{case.problem}-d{case.d}" for case in COMPREHENSIVE_SOLVED_CASES],
+)
+def test_comprehensive_learning_solves_problems_with_many_minima(
+    case: SolvedCase,
+) -> None:
+    """CLPSO with the paper's inertia weight finds the global minimum where the
+    standard PSO gets stuck (Rastrigin and Schwefel, compared at the same
+    budget and inertia weight)."""
+    inertia = gfo.InertiaSettings("linear")
+    errors = calc_errors(
+        case.problem,
+        case.d,
+        COMPREHENSIVE_ITERATIONS,
+        inertia=inertia,
+        learning=gfo.LearningSettings("comprehensive"),
+    )
+
+    assert np.all(errors >= -ROUNDING_ATOL), "below the known minimum"
+    assert np.count_nonzero(errors < case.tolerance) >= case.min_solved
+    if case.problem in ("Rastrigin", "Schwefel"):
+        standard = calc_errors(
+            case.problem, case.d, COMPREHENSIVE_ITERATIONS, inertia=inertia
+        )
+        assert np.median(errors) < 1e-3 * np.median(standard)
 
 
 def calc_random_search_errors(name: str, d: int) -> np.ndarray:

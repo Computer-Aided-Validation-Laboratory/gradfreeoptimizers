@@ -12,6 +12,10 @@
  *          wait until every worker is here         (the last one to arrive compares those and updates the global best and,
  *                                                   if they depend on the swarm, the inertia weights)
  *
+ * If particles learn from the personal bests of others (LearningState::reads_other_bests), those must not change while any
+ * worker still moves particles. Then the workers only write down the values, and the last one to arrive updates the personal
+ * bests of all particles, before the global best.
+ *
  * A group is one particle for an objective that takes one point, and several for a vectorized one. Groups always start at
  * the same particles (0, group_size, 2 group_size, ...), whichever worker takes them.
  *
@@ -33,6 +37,7 @@
  *
  * Layout of the shared memory:
  *      SharedRun | WorkerBest (workers) | swarm (GBSwarmTopology::memory_size) | inertia weights (InertiaState::memory_size) |
+ *      learning (LearningState::memory_size) | values (nparticles, only if personal bests are updated at the end) |
  *      lo (ndims) | hi (ndims) | loss history (iterations)
  * Everything up to the swarm is a whole number of cache lines, so the swarm starts on a new one.
  *
@@ -78,6 +83,7 @@ struct SharedRun {
     int workers;
     int threads_per_worker;     //Threads that move the particles of a group, in every worker process.
     InertiaParameters inertia_parameters;   //How the inertia weight is set. The numbers themselves are in inertia_memory.
+    LearningParameters learning_parameters; //What the particles learn from. The numbers themselves are in learning_memory.
     double acceleration1;
     double acceleration2;
     double max_velocity_rate;
@@ -124,11 +130,19 @@ struct alignas(CACHE_LINE_BYTES) WorkerBest {
 
 
 /**
+ * @brief Doubles the shared values take: one per particle if the personal bests are updated at the end of the iteration.
+ */
+inline size_t count_values(const LearningParameters& learning_parameters, size_t nparticles){
+    return get_learning_info(learning_parameters.method).reads_other_bests ? round_to_cache_line(nparticles) : 0;
+}
+
+
+/**
  * @brief Where each part of the shared memory starts.
  *
  * The shared memory is one long row of bytes, with the parts stored one after another:
  *
- *      | SharedRun | worker_bests | swarm | inertia | lo | hi | loss_history |
+ *      | SharedRun | worker_bests | swarm | inertia | learning | values | lo | hi | loss_history |
  *
  * Each part starts where the previous one ends. Every process calculates the same places, so they all find the same data.
  * Nothing is copied: these are only addresses.
@@ -137,11 +151,14 @@ struct SharedArrays {
     WorkerBest* worker_bests;   //One per worker.
     double* swarm;              //Positions, velocities and bests, see GBSwarmTopology.
     double* inertia_memory;     //Inertia weights, see InertiaState.
+    double* learning_memory;    //What the learning method remembers, see LearningState. Empty for the standard method.
+    double* values;             //This iteration's value of every particle. Empty if personal bests are updated right away.
     double* lo;                 //Lower bounds, one per dimension.
     double* hi;                 //Upper bounds, one per dimension.
     double* loss_history;       //Global best value, one per iteration.
 
-    SharedArrays(std::byte* memory, size_t nparticles, size_t ndims, int iterations, int workers, const InertiaParameters& inertia_parameters){
+    SharedArrays(std::byte* memory, size_t nparticles, size_t ndims, int iterations, int workers,
+                 const InertiaParameters& inertia_parameters, const LearningParameters& learning_parameters){
 
         //The memory has no types, it is only bytes. reinterpret_cast tells the compiler what is stored at an address.
         //After that, "+ n" moves on by n objects of that type, not by n bytes.
@@ -153,7 +170,9 @@ struct SharedArrays {
 
         //From here on everything is a double.
         inertia_memory = swarm + GBSwarmTopology::memory_size(nparticles, ndims);
-        lo = inertia_memory + InertiaState::memory_size(inertia_parameters, nparticles, iterations);
+        learning_memory = inertia_memory + InertiaState::memory_size(inertia_parameters, nparticles, iterations);
+        values = learning_memory + LearningState::memory_size(learning_parameters, nparticles, ndims);
+        lo = values + count_values(learning_parameters, nparticles);
         hi = lo + ndims;
         loss_history = hi + ndims;
     }
@@ -169,13 +188,16 @@ inline void abort_run(std::byte* memory){ get_run(memory).aborted.store(1); }
 //The parts of the shared memory of a prepared run.
 inline SharedArrays get_arrays(std::byte* memory){
     const SharedRun& run {get_run(memory)};
-    return SharedArrays(memory, run.nparticles, run.ndims, run.iterations, run.workers, run.inertia_parameters);
+    return SharedArrays(memory, run.nparticles, run.ndims, run.iterations, run.workers, run.inertia_parameters, run.learning_parameters);
 }
 
 //Bytes of shared memory a run needs.
 inline size_t memory_size(const PSOSettings& settings, size_t ndims, int workers){
+    const LearningParameters learning_parameters {resolve_learning(settings.learning)};
     const size_t doubles {2 * ndims + GBSwarmTopology::memory_size(settings.particles, ndims)
                           + InertiaState::memory_size(resolve_inertia(settings.inertia), settings.particles, settings.iterations)
+                          + LearningState::memory_size(learning_parameters, settings.particles, ndims)
+                          + count_values(learning_parameters, settings.particles)
                           + static_cast<size_t>(std::max(settings.iterations, 0))};
     return sizeof(SharedRun) + static_cast<size_t>(std::max(workers, 0)) * sizeof(WorkerBest) + doubles * sizeof(double);
 }
@@ -206,6 +228,7 @@ inline void prepare_run(std::byte* memory, size_t ndims, const std::vector<doubl
     run->workers = workers;
     run->threads_per_worker = threads_per_worker;
     run->inertia_parameters = resolve_inertia(settings.inertia);
+    run->learning_parameters = resolve_learning(settings.learning);
     run->acceleration1 = settings.acceleration1;
     run->acceleration2 = settings.acceleration2;
     run->max_velocity_rate = settings.max_velocity_rate;
@@ -223,6 +246,9 @@ inline void prepare_run(std::byte* memory, size_t ndims, const std::vector<doubl
     //The same for the inertia weights. Those known in advance are calculated once here, random numbers included.
     InertiaState inertia_state(run->inertia_parameters, settings.particles, settings.iterations, arrays.inertia_memory);
     inertia_state.initialize(settings.seed);
+
+    LearningState learning_state(run->learning_parameters, settings.particles, ndims, arrays.learning_memory);
+    learning_state.initialize();
 }
 
 
@@ -292,6 +318,7 @@ bool run_worker(std::byte* memory, Objective& objective){
     WorkerBest& shared_best {arrays.worker_bests[run.joined.fetch_add(1, std::memory_order_relaxed)]};
     GBSwarmTopology swarm_state(nparticles, ndims, arrays.swarm);
     InertiaState inertia_state(run.inertia_parameters, nparticles, run.iterations, arrays.inertia_memory);
+    LearningState learning_state(run.learning_parameters, nparticles, ndims, arrays.learning_memory);
 
     //This worker's own copy of everything that never changes, and its own points and values.
     const std::vector<double> search_lo(arrays.lo, arrays.lo + ndims);
@@ -322,7 +349,7 @@ bool run_worker(std::byte* memory, Objective& objective){
             #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
             for(size_t k = 0; k < count; ++k){
                 const double inertia_weight {inertia_state.get_inertia_weight(first + k, iteration)};
-                pso_detail::update_particle(swarm_state, first + k, iteration, inertia_weight, settings, search_lo, search_hi, &xphys[k * ndims]);
+                pso_detail::update_particle(swarm_state, learning_state, first + k, iteration, inertia_weight, settings, search_lo, search_hi, &xphys[k * ndims]);
             }
 
             //3. Call the user's objective on the group.
@@ -330,11 +357,13 @@ bool run_worker(std::byte* memory, Objective& objective){
 
             //4. Update the personal bests, and remember the best of them. It is only shared after the last group, because
             //   writing to shared memory for every particle would be slow. The same goes for the number of successes.
+            //   If other workers may still be reading these personal bests, only the values are shared, once for the group.
+            if(learning_state.reads_other_bests) std::copy(fvals.begin(), fvals.begin() + static_cast<std::ptrdiff_t>(count), arrays.values + first);
             for(size_t k = 0; k < count; ++k){
                 const size_t particle_idx {first + k};
                 if(inertia_state.uses_values) inertia_state.record_value(particle_idx, fvals[k], swarm_state.pbest_val[particle_idx], best.successes);
                 if(!(fvals[k] < swarm_state.pbest_val[particle_idx])) continue;
-                pso_detail::update_personal_best(swarm_state, particle_idx, fvals[k]);
+                if(!learning_state.reads_other_bests) pso_detail::update_personal_best(swarm_state, particle_idx, fvals[k]);
                 //Groups come in rising order, so on a tie the lower index is already in best.
                 if(fvals[k] < best.value) best = {fvals[k], particle_idx, best.successes};
             }
@@ -346,6 +375,7 @@ bool run_worker(std::byte* memory, Objective& objective){
         //SERIAL PART. The global best can only be updated when every worker is done. The last worker to arrive does it, so
         //nobody has to be woken up for it. The others wait.
         if(run.arrived.fetch_add(1, std::memory_order_acq_rel) + 1 == run.workers){
+            if(learning_state.reads_other_bests) pso_detail::update_personal_bests(swarm_state, learning_state, {arrays.values, nparticles});
             update_global_best(swarm_state, arrays.worker_bests, run.workers);
             arrays.loss_history[iteration] = swarm_state.gbest_val;
 

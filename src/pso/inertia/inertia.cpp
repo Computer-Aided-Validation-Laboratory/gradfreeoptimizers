@@ -89,8 +89,8 @@ const InertiaMethodInfo::Parameter* find_parameter(const InertiaMethodInfo& info
 bool has_particle_inertia(InertiaMethod method){ return method == InertiaMethod::IterationFitness || method == InertiaMethod::Rank; }
 
 
-//RANDOM NUMBERS. The optimizer only uses the positions below 2^63 of the run's stream (pso_detail::first_draw), the inertia
-//weight those from 2^63 on, two per iteration. So the initial swarm, r1 and r2 are the same for every method.
+//RANDOM NUMBERS. The optimizer uses the run's stream from position 0 (pso_detail::first_draw), the inertia weight from 2^63 on,
+//two per iteration, and the learning method from 2^63 + 2^62 (learning.cpp). So the initial swarm, r1 and r2 are the same for every method.
 constexpr std::uint64_t FIRST_INERTIA_DRAW {std::uint64_t{1} << 63};
 
 /**

@@ -237,3 +237,20 @@ STANDARD_GBEST_TARGETS = ValidationTargets(
 VALIDATION_TARGETS: dict[EAlgorithm, ValidationTargets] = {
     EAlgorithm.STANDARD_GBEST: STANDARD_GBEST_TARGETS,
 }
+
+
+#### COMPREHENSIVE LEARNING (CLPSO) ####
+# A learning method, combined with a falling inertia weight as in its paper.
+# It is slower than the standard PSO on simple problems by design, so it is
+# only asked for what it is made for: problems with many minima.
+# Measured on 2026-12-25 on 40 seeds, 40 particles, 1500 iterations. Largest
+# error: Sphere 1.2e-13, Rastrigin 4.6e-6, Ackley 7.8e-6, Schwefel 2.0e-7.
+# The standard PSO with the same inertia weight and budget solves Rastrigin
+# once in 40 runs and Schwefel never.
+COMPREHENSIVE_ITERATIONS = 1500
+COMPREHENSIVE_SOLVED_CASES: tuple[SolvedCase, ...] = (
+    SolvedCase("Sphere", 10, 1e-10, 10),
+    SolvedCase("Rastrigin", 10, 1e-4, 9),
+    SolvedCase("Ackley", 10, 1e-4, 10),
+    SolvedCase("Schwefel", 10, 1e-5, 9),
+)

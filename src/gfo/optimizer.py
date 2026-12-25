@@ -32,6 +32,7 @@ from gfo.constants.pso_defaults import (
     DEFAULT_SEED,
 )
 from gfo.inertia_settings import InertiaSettings, build_cpp_inertia
+from gfo.learning_settings import LearningSettings, build_cpp_learning
 from gfo.parallel_settings import (
     ParallelLayout,
     ParallelSettings,
@@ -83,6 +84,7 @@ def pso(
     n_particles: int = DEFAULT_PARTICLES,
     iterations: int = DEFAULT_ITERATIONS,
     inertia: float | InertiaSettings = DEFAULT_INERTIA,
+    learning: LearningSettings | None = None,
     acceleration1: float = DEFAULT_ACCELERATION,
     acceleration2: float = DEFAULT_ACCELERATION,
     max_velocity_rate: float = DEFAULT_MAX_VELOCITY_RATE,
@@ -136,9 +138,18 @@ def pso(
             gfo.pso(objective, lo, hi, d=10, inertia=inertia_settings)
 
         See ``gfo.InertiaSettings`` for all methods.
+    learning : LearningSettings, optional
+        Which bests a particle is pulled towards. Its own and the global best if
+        not given (the standard PSO). For CLPSO, which gets stuck in local
+        minima less often::
+
+            learning_settings = gfo.LearningSettings("comprehensive")
+            gfo.pso(objective, lo, hi, d=10, learning=learning_settings)
+
+        See ``gfo.LearningSettings`` for all methods.
     acceleration1, acceleration2 : float
         Cognitive and social coefficients (defaults: Clerc-Kennedy constriction
-        values).
+        values). CLPSO only uses ``acceleration1``.
     max_velocity_rate : float
         Velocity clamp as a fraction of the domain width. This is important to
         specify properly otherwise the swarm can blow up very quickly!
@@ -210,8 +221,9 @@ def pso(
     ------
     TypeError
         If ``objective`` is neither callable nor a C++ problem, a Python
-        objective returns something that is not numbers, or ``inertia`` is
-        neither a number nor a ``gfo.InertiaSettings``.
+        objective returns something that is not numbers, ``inertia`` is
+        neither a number nor a ``gfo.InertiaSettings``, or ``learning`` is not a
+        ``gfo.LearningSettings``.
     ValueError
         If a setting is invalid, the bounds do not match ``d``, ``lo >= hi``
         in some dimension, or a vectorized objective returns the wrong number
@@ -291,6 +303,8 @@ def pso(
         diagnostics_interval, "diagnostics_interval", minimum=0
     )
     settings.inertia = build_cpp_inertia(inertia)
+    if learning is not None:
+        settings.learning = build_cpp_learning(learning)
     settings.acceleration1 = float(acceleration1)
     settings.acceleration2 = float(acceleration2)
     settings.max_velocity_rate = float(max_velocity_rate)

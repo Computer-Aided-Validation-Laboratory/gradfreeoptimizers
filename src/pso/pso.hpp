@@ -38,6 +38,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #ifdef _OPENMP
@@ -46,6 +47,7 @@
 
 #include "wyrand.hpp"
 #include "inertia/inertia.hpp"
+#include "learning/learning.hpp"
 #include "pso_workers_constants.hpp"
 #include "pso_diagnostics.hpp"
 
@@ -154,8 +156,9 @@ struct PSOSettings {
     int iterations {100};                   //Iterations to run the loop for.
     size_t particles {20};                  //Number of particles.
     InertiaSettings inertia {};             //Inertia term: a number for a constant one, or a method that changes it during the run (inertia/inertia.hpp). Default is 0.729 to ensure stability (Clerc-Kennedy).
-    double acceleration1 {1.49445};         //Acceleration (Cognitive Influence) term. Defaults to 1.49445 (stability).
-    double acceleration2 {1.49445};         //Acceleration (Social Influence) term. Defaults to 1.49445 (stability).
+    LearningSettings learning {};           //Which bests a particle is pulled towards (learning/learning.hpp). Default is its own and the global best.
+    double acceleration1 {1.49445};         //Acceleration (Cognitive Influence) term: the pull towards what the particle learns from. Defaults to 1.49445 (stability).
+    double acceleration2 {1.49445};         //Acceleration (Social Influence) term. Defaults to 1.49445 (stability). Must stay at its default if the learning method has no social pull.
     double max_velocity_rate {0.15};        //Velocity clamp, as a fraction of the domain width (unit hypercube). Same meaning as pymoo's max_velocity_rate.
     double initial_velocity_rate {0.02};    //Initial velocities are uniform in [-rate, rate] (unit hypercube), then clamped. 0 starts the swarm at rest.
     unsigned long long seed {42};           //Seed: the whole run is one wyrand stream started from it (see pso_detail::first_draw).
@@ -220,28 +223,71 @@ inline int resolve_threads(const PSOSettings& settings){
  * @brief Position of a particle's first random number of a block in the run's single wyrand stream.
  *
  * Block 0 initializes the swarm (per dimension: position, velocity), block i + 1 is iteration i (per dimension:
- * r1, r2). Every (block, particle) pair owns one cell of 2 ndims numbers, numbered with the Cantor pairing
- * (b + j)(b + j + 1) / 2 + j, a one-to-one map that needs neither the swarm size nor the iteration count.
+ * r1, r2). Every (block, particle) pair owns one cell of 2 ndims numbers (wyrand::calc_cell).
  * So a particle's random numbers never depend on n_particles or iterations, and the run can be recreated from
  * the seed alone, in any order and on any thread.
+ *
+ * There is no limit on the size of a run. In extremely long ones the positions run on into the part of the stream that the
+ * inertia weight uses, and after 2^64 they start again at 0. Some numbers are then used twice, but the arithmetic is the same
+ * on every machine, so the run stays reproducible.
  */
 inline std::uint64_t first_draw(size_t ndims, std::uint64_t block, size_t particle_idx){
-    const std::uint64_t diagonal {block + particle_idx};
-    const std::uint64_t cell {diagonal * (diagonal + 1) / 2 + particle_idx};   //diagonal * (diagonal + 1) is even: exact.
-    return 2 * static_cast<std::uint64_t>(ndims) * cell;
+    return 2 * static_cast<std::uint64_t>(ndims) * wyrand::calc_cell(block, particle_idx);
 }
+
+
+//THE SLOTS OF THE VELOCITY UPDATE: where a particle is pulled to, one coordinate at a time. A learning method fills the first
+//slot (what the particle learns from) and the second one (its social pull), see update_particle. A new one only needs
+//get_target(d), the coordinate of its target in dimension d.
+
+/**
+ * @brief The particle's own personal best.
+ */
+struct OwnBest {
+    const double* best;         //The particle's row in pbest_pos.
+    double get_target(size_t d) const { return best[d]; }
+};
+
+/**
+ * @brief The global best.
+ */
+struct GlobalBest {
+    const double* best;
+    double get_target(size_t d) const { return best[d]; }
+};
+
+/**
+ * @brief The personal best of another particle in every dimension (its exemplars, see LearningState).
+ */
+struct MixedBests {
+    const double* pbest_pos;            //The personal bests of the whole swarm.
+    const std::uint32_t* exemplars;     //The particle's row in LearningState::exemplars.
+    size_t ndims;
+    double get_target(size_t d) const { return pbest_pos[exemplars[d] * ndims + d]; }
+};
+
+/**
+ * @brief Nothing: the slot stays empty, and its random number is not drawn.
+ */
+struct NoPull {};
+
 
 /**
  * @brief Velocity and position update of one particle mapped to physical coordinates.
  *
- * This is the main update function.
+ * This is the main update function, the same for every learning method. The compiler builds one version of it for every
+ * combination of slots that update_particle uses, so an empty slot costs nothing.
  * inertia_weight belongs to this particle and iteration (InertiaState::get_inertia_weight).
  * r1 and r2 are read straight from the run's random stream at fixed positions, so no generator is built and
  * any thread can move any particle.
+ *
+ * @param learned What the particle learns from, scaled by acceleration1.
+ * @param social Its social pull, scaled by acceleration2.
  */
-inline void update_particle(GBSwarmTopology& swarm_state, size_t particle_idx, int iteration, double inertia_weight,
-                            const PSOSettings& settings, const std::vector<double>& search_lo,
-                            const std::vector<double>& search_hi, double* xphys){
+template <typename Learned, typename Social>
+inline void move_particle(GBSwarmTopology& swarm_state, size_t particle_idx, int iteration, double inertia_weight,
+                          const PSOSettings& settings, const std::vector<double>& search_lo,
+                          const std::vector<double>& search_hi, double* xphys, const Learned learned, const Social social){
 
     const size_t ndims {swarm_state.ndims};
     const double vmax {settings.max_velocity_rate};
@@ -259,13 +305,15 @@ inline void update_particle(GBSwarmTopology& swarm_state, size_t particle_idx, i
         //velocity, which the constructor has already clamped.
         if(iteration != 0){
             const double r1 {wyrand::draw_unit(start, first + 2 * d)};
-            const double r2 {wyrand::draw_unit(start, first + 2 * d + 1)};
-            const double cognitive_influence {swarm_state.pbest_pos[index] - pos};
-            const double social_influence {swarm_state.gbest_pos[d] - pos};
+            const double cognitive_influence {learned.get_target(d) - pos};
 
-            vel = (inertia_weight * vel)                            //Inertia Term.
-                + (settings.acceleration1 * r1 * cognitive_influence) //Cognitive Influence Term.
-                + (settings.acceleration2 * r2 * social_influence);   //Social Influence Term.
+            vel = (inertia_weight * vel)                              //Inertia Term.
+                + (settings.acceleration1 * r1 * cognitive_influence); //Cognitive Influence Term.
+            if constexpr (!std::is_same_v<Social, NoPull>){
+                const double r2 {wyrand::draw_unit(start, first + 2 * d + 1)};
+                const double social_influence {social.get_target(d) - pos};
+                vel = vel + (settings.acceleration2 * r2 * social_influence); //Social Influence Term.
+            }
             vel = std::clamp(vel, -vmax, vmax);
         }
 
@@ -290,15 +338,43 @@ inline void update_particle(GBSwarmTopology& swarm_state, size_t particle_idx, i
     }
 }
 
+
+/**
+ * @brief Move one particle with the run's learning method: decides what goes into the slots of move_particle.
+ *
+ * The method is checked once per particle, not in every dimension. A new method, hybrid or topology is a new case here.
+ */
+inline void update_particle(GBSwarmTopology& swarm_state, LearningState& learning_state, size_t particle_idx, int iteration,
+                            double inertia_weight, const PSOSettings& settings, const std::vector<double>& search_lo,
+                            const std::vector<double>& search_hi, double* xphys){
+
+    const size_t row {particle_idx * swarm_state.ndims};
+    auto move = [&](auto learned, auto social){
+        move_particle(swarm_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, xphys, learned, social);
+    };
+
+    switch(learning_state.parameters.method){
+        case LearningMethod::Standard:
+            move(OwnBest{&swarm_state.pbest_pos[row]}, GlobalBest{swarm_state.gbest_pos.data()});
+            break;
+        case LearningMethod::Comprehensive:
+            learning_state.refresh_exemplars(particle_idx, iteration, swarm_state.pbest_val, wyrand::stream_start(settings.seed));
+            move(MixedBests{swarm_state.pbest_pos.data(), &learning_state.exemplars[row], swarm_state.ndims}, NoPull{});
+            break;
+    }
+}
+
 /**
  * @brief Compute Local Best for one particle.
+ *
+ * @return Whether it improved.
  */
-inline void update_personal_best(GBSwarmTopology& swarm_state, size_t particle_idx, double f_val){
-    if(f_val < swarm_state.pbest_val[particle_idx]){
-        swarm_state.pbest_val[particle_idx] = f_val;
-        const double* pos_ptr {swarm_state.x(particle_idx)};
-        std::copy(pos_ptr, pos_ptr + swarm_state.ndims, &swarm_state.pbest_pos[particle_idx * swarm_state.ndims]);
-    }
+inline bool update_personal_best(GBSwarmTopology& swarm_state, size_t particle_idx, double f_val){
+    if(!(f_val < swarm_state.pbest_val[particle_idx])) return false;
+    swarm_state.pbest_val[particle_idx] = f_val;
+    const double* pos_ptr {swarm_state.x(particle_idx)};
+    std::copy(pos_ptr, pos_ptr + swarm_state.ndims, &swarm_state.pbest_pos[particle_idx * swarm_state.ndims]);
+    return true;
 }
 
 /**
@@ -306,10 +382,26 @@ inline void update_personal_best(GBSwarmTopology& swarm_state, size_t particle_i
  * personal best.
  *
  * Only touches this particle's data and the caller's own successes counter (see InertiaState::record_value).
+ * If other particles may still be reading this personal best, it is left for update_personal_bests.
  */
-inline void record_evaluation(GBSwarmTopology& swarm_state, InertiaState& inertia_state, size_t particle_idx, double f_val, size_t& successes){
+inline void record_evaluation(GBSwarmTopology& swarm_state, InertiaState& inertia_state, const LearningState& learning_state,
+                              size_t particle_idx, double f_val, size_t& successes){
     if(inertia_state.uses_values) inertia_state.record_value(particle_idx, f_val, swarm_state.pbest_val[particle_idx], successes);
-    update_personal_best(swarm_state, particle_idx, f_val);
+    if(!learning_state.reads_other_bests) update_personal_best(swarm_state, particle_idx, f_val);
+}
+
+/**
+ * @brief Update every personal best (serial), for learning methods whose particles read the bests of others.
+ *
+ * Runs once every particle has moved and is evaluated. The improved positions are still in pos.
+ *
+ * @param fvals This iteration's value of every particle.
+ */
+inline void update_personal_bests(GBSwarmTopology& swarm_state, LearningState& learning_state, std::span<const double> fvals){
+    for(size_t particle_idx = 0; particle_idx < swarm_state.nparticles; ++particle_idx){
+        const bool improved {update_personal_best(swarm_state, particle_idx, fvals[particle_idx])};
+        learning_state.record_result(particle_idx, improved);
+    }
 }
 
 /**
@@ -348,12 +440,12 @@ inline void validate_and_build_bounds(size_t ndims, const std::vector<double>& l
     if(settings.optimizer_dir.empty() && (settings.save_loss || settings.save_history))
         throw std::invalid_argument("optimizer_dir must not be empty when saving files!");
 
-    //The last random number of the run sits in cell (iterations, n - 1) of the stream (see first_draw).
-    //Checked in floating point with a 2^63 limit for margin, so positions can never wrap around 2^64.
-    const long double diagonal {static_cast<long double>(settings.iterations) + static_cast<long double>(settings.particles)};
-    const long double cells {diagonal * (diagonal + 1.0L) / 2.0L + static_cast<long double>(settings.particles)};
-    if(2.0L * static_cast<long double>(ndims) * cells >= 0x1p63L)
-        throw std::invalid_argument("Run too large for one random stream (iterations, particles or d)!");
+    //What the learning method needs.
+    const LearningMethodInfo& learning {get_learning_info(settings.learning.method)};
+    if(settings.particles < learning.min_particles)
+        throw std::invalid_argument("Learning method '" + learning.name + "' needs at least " + std::to_string(learning.min_particles) + " particles!");
+    if(!learning.has_social_pull && settings.acceleration2 != PSOSettings{}.acceleration2)
+        throw std::invalid_argument("Learning method '" + learning.name + "' has no social pull, so it does not use acceleration2! Its factor is acceleration1.");
 
     //The bounds used in this optimizer: the unit hypercube, overwritten with the user's bounds.
     search_lo.assign(ndims, 0.0);
@@ -414,6 +506,10 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
     InertiaState inertia_state(resolve_inertia(settings.inertia), nparticles, iterations, nullptr);
     inertia_state.initialize(settings.seed);
 
+    //What the learning method remembers: for CLPSO, the particles that each one follows. Nothing for the standard method.
+    LearningState learning_state(resolve_learning(settings.learning), nparticles, ndims, nullptr);
+    learning_state.initialize();
+
     //Physical coordinates of every particle (row-major, nparticles x ndims) and their objective values.
     //Allocated once, each particle only ever touches its own row, so this is thread safe.
     std::vector<double> xphys(nparticles * ndims);
@@ -454,20 +550,20 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
                 const double inertia_weight {inertia_state.get_inertia_weight(particle_idx, iteration)};
                 if(print_diagnostics){
                     const auto t0 {Clock::now()};
-                    update_particle(swarm_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, x);
+                    update_particle(swarm_state, learning_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, x);
                     const auto t1 {Clock::now()};
                     const double f_val {objective(static_cast<const double*>(x), ndims)};
                     const auto t2 {Clock::now()};
                     fvals[particle_idx] = f_val;
-                    record_evaluation(swarm_state, inertia_state, particle_idx, f_val, successes);
+                    record_evaluation(swarm_state, inertia_state, learning_state, particle_idx, f_val, successes);
                     update_acc += seconds_between(t0, t1) + seconds_between(t2, Clock::now());
                     objective_acc += seconds_between(t1, t2);
                 }
                 else{
-                    update_particle(swarm_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, x);
+                    update_particle(swarm_state, learning_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, x);
                     const double f_val {objective(static_cast<const double*>(x), ndims)};
                     fvals[particle_idx] = f_val;
-                    record_evaluation(swarm_state, inertia_state, particle_idx, f_val, successes);
+                    record_evaluation(swarm_state, inertia_state, learning_state, particle_idx, f_val, successes);
                 }
             }
             times.swarm_s = seconds_between(iter_start, Clock::now());
@@ -479,7 +575,7 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
             #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
             for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
                 const double inertia_weight {inertia_state.get_inertia_weight(particle_idx, iteration)};
-                update_particle(swarm_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, &xphys[particle_idx * ndims]);
+                update_particle(swarm_state, learning_state, particle_idx, iteration, inertia_weight, settings, search_lo, search_hi, &xphys[particle_idx * ndims]);
             }
             const auto t_moved {Clock::now()};
             times.swarm_s = seconds_between(iter_start, t_moved);
@@ -491,12 +587,14 @@ PSOResult run_engine(Objective& objective, size_t ndims, const std::vector<doubl
             times.objective_s = inner >= 0.0 ? inner : times.evaluate_s;
 
             for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-                record_evaluation(swarm_state, inertia_state, particle_idx, fvals[particle_idx], successes);
+                record_evaluation(swarm_state, inertia_state, learning_state, particle_idx, fvals[particle_idx], successes);
             }
         }
 
-        //Check for global best, then calculate the next iteration's inertia weights if they depend on the swarm.
+        //The personal bests, if they had to wait until every particle was done. Then check for global best, and calculate the
+        //next iteration's inertia weights if they depend on the swarm.
         const auto t_best {Clock::now()};
+        if(learning_state.reads_other_bests) update_personal_bests(swarm_state, learning_state, fvals);
         update_global_best(swarm_state);
         inertia_state.finish_iteration(iteration, swarm_state.pbest_val, swarm_state.gbest_val, successes);
         result.loss_history.push_back(swarm_state.gbest_val);

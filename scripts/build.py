@@ -40,6 +40,7 @@ ENGINE_SOURCES = (
     SRC_DIR / "pso" / "pso.cpp",
     SRC_DIR / "pso" / "pso_diagnostics.cpp",
     SRC_DIR / "pso" / "inertia" / "inertia.cpp",
+    SRC_DIR / "pso" / "learning" / "learning.cpp",
 )
 EXTENSION_SOURCES = (*ENGINE_SOURCES, SRC_DIR / "pso" / "pso_bindings.cpp")
 EXAMPLE_SOURCES = (ROOT / "examples" / "cpp_example.cpp", *ENGINE_SOURCES)
