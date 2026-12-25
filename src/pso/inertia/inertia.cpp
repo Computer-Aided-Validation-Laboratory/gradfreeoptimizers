@@ -1,7 +1,8 @@
 /**
  * @file inertia.cpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Inertia weight of the particle swarm optimizer (implementation): the table of methods and their formulas.
+ * @brief Inertia weight of the particle swarm optimizer (implementation): the table of methods and
+ * their formulas.
  *
  * @version 0.1
  * @date 2026-12-24
@@ -32,15 +33,21 @@ const std::vector<InertiaMethodInfo> METHODS {
     {InertiaMethod::Linear, "linear", {{"w_start", 0.9}, {"w_end", 0.4}}},
     {InertiaMethod::Exponential1, "exponential_1", {{"w_start", 0.9}, {"w_end", 0.4}}},
     {InertiaMethod::Exponential2, "exponential_2", {{"w_start", 0.9}, {"w_end", 0.4}}},
-    {InertiaMethod::ExponentialRegulated, "exponential_regulated", {{"w_max", 0.9}, {"w_min", 0.4}, {"d1", 0.15}, {"d2", 1.0}}},
+    {InertiaMethod::ExponentialRegulated,
+     "exponential_regulated",
+     {{"w_max", 0.9}, {"w_min", 0.4}, {"d1", 0.15}, {"d2", 1.0}}},
     {InertiaMethod::Logarithmic, "logarithmic", {{"w_start", 0.9}, {"w_end", 0.4}}},
-    {InertiaMethod::Oscillating, "oscillating", {{"w_max", 0.9}, {"w_min", 0.4}, {"k", 7.0}, {"oscillating_fraction", 0.75}}},
+    {InertiaMethod::Oscillating,
+     "oscillating",
+     {{"w_max", 0.9}, {"w_min", 0.4}, {"k", 7.0}, {"oscillating_fraction", 0.75}}},
     {InertiaMethod::Random, "random", {}},
     {InertiaMethod::ChaoticLinear, "chaotic_linear", {{"w_start", 0.9}, {"w_end", 0.4}}},
     {InertiaMethod::ChaoticRandom, "chaotic_random", {}},
     {InertiaMethod::SuccessRate, "success_rate", {{"w_max", 1.0}, {"w_min", 0.0}}},
     {InertiaMethod::GlobalBest, "global_best", {{"offset", 1.1}}},
-    {InertiaMethod::IterationFitness, "iteration_fitness", {{"w_initial", 0.65}, {"alpha", 0.3}, {"beta", 0.1}}},
+    {InertiaMethod::IterationFitness,
+     "iteration_fitness",
+     {{"w_initial", 0.65}, {"alpha", 0.3}, {"beta", 0.1}}},
     {InertiaMethod::Rank, "rank", {{"w_max", 0.9}, {"w_min", 0.4}}},
 };
 
@@ -59,7 +66,9 @@ constexpr ParameterField FIELDS[] {
     {"d1", &InertiaSettings::d1, &InertiaParameters::d1},
     {"d2", &InertiaSettings::d2, &InertiaParameters::d2},
     {"k", &InertiaSettings::k, &InertiaParameters::k},
-    {"oscillating_fraction", &InertiaSettings::oscillating_fraction, &InertiaParameters::oscillating_fraction},
+    {"oscillating_fraction",
+     &InertiaSettings::oscillating_fraction,
+     &InertiaParameters::oscillating_fraction},
     {"offset", &InertiaSettings::offset, &InertiaParameters::offset},
     {"w_initial", &InertiaSettings::w_initial, &InertiaParameters::w_initial},
     {"alpha", &InertiaSettings::alpha, &InertiaParameters::alpha},
@@ -69,16 +78,23 @@ constexpr ParameterField FIELDS[] {
 /**
  * @brief The row of a method in METHODS.
  */
-const InertiaMethodInfo& get_method_info(InertiaMethod method){ return METHODS.at(static_cast<size_t>(method)); }
+const InertiaMethodInfo& get_method_info(InertiaMethod method){
+    return METHODS.at(static_cast<size_t>(method));
+}
 
 /**
  * @brief A parameter's name and default in a method's row.
  *
  * @return nullptr if the method does not use this parameter.
  */
-const InertiaMethodInfo::Parameter* find_parameter(const InertiaMethodInfo& info, std::string_view name){
+const InertiaMethodInfo::Parameter* find_parameter(
+    const InertiaMethodInfo& info,
+    std::string_view name
+){
     for(const auto& parameter : info.parameters){
-        if(parameter.name == name) return &parameter;
+        if(parameter.name == name){
+            return &parameter;
+        }
     }
     return nullptr;
 }
@@ -86,60 +102,84 @@ const InertiaMethodInfo::Parameter* find_parameter(const InertiaMethodInfo& info
 /**
  * @brief Whether every particle has its own inertia weight with this method.
  */
-bool has_particle_inertia(InertiaMethod method){ return method == InertiaMethod::IterationFitness || method == InertiaMethod::Rank; }
+bool has_particle_inertia(InertiaMethod method){
+    return method == InertiaMethod::IterationFitness || method == InertiaMethod::Rank;
+}
 
 
-//RANDOM NUMBERS. The optimizer uses the run's stream from position 0 (pso_detail::first_draw), the inertia weight from 2^63 on,
-//two per iteration, and the learning method from 2^63 + 2^62 (learning.cpp). So the initial swarm, r1 and r2 are the same for every method.
+//RANDOM NUMBERS. The optimizer uses the run's stream from position 0 (pso_detail::first_draw), the
+//inertia weight from 2^63 on, two per iteration, and the learning method from 2^63 + 2^62
+//(learning.cpp). So the initial swarm, r1 and r2 are the same for every method.
 constexpr std::uint64_t FIRST_INERTIA_DRAW {std::uint64_t{1} << 63};
 
 /**
  * @brief The uniform random number U of an iteration, on [0, 1). Used by random and chaotic_random.
  */
-double draw_uniform(std::uint64_t start, size_t iteration){ return wyrand::draw_unit(start, FIRST_INERTIA_DRAW + 2 * iteration); }
+double draw_uniform(std::uint64_t start, size_t iteration){
+    return wyrand::draw_unit(start, FIRST_INERTIA_DRAW + 2 * iteration);
+}
 
 /**
- * @brief The random number the chaotic sequence starts from, if it starts or restarts at this iteration.
+ * @brief The random number the chaotic sequence starts from, if it starts or restarts at this
+ * iteration.
  */
-double draw_chaos_start(std::uint64_t start, size_t iteration){ return wyrand::draw_unit(start, FIRST_INERTIA_DRAW + 2 * iteration + 1); }
+double draw_chaos_start(std::uint64_t start, size_t iteration){
+    return wyrand::draw_unit(start, FIRST_INERTIA_DRAW + 2 * iteration + 1);
+}
 
 /**
  * @brief Next number of the chaotic sequence: the logistic map z -> 4 z (1 - z).
  *
- * From 0, 0.25, 0.5, 0.75 and 1 it ends on a fixed number and stops being chaotic. A long sequence can reach them through
- * rounding (every z within 4e-9 of 0.5 gives exactly 1), so it then starts again from a new random number.
+ * From 0, 0.25, 0.5, 0.75 and 1 it ends on a fixed number and stops being chaotic. A long sequence
+ * can reach them through rounding (every z within 4e-9 of 0.5 gives exactly 1), so it then starts
+ * again from a new random number.
  */
-double advance_chaos(double z, std::uint64_t start, size_t iteration){
-    if(z == 0.0 || z == 0.25 || z == 0.5 || z == 0.75 || z == 1.0) z = draw_chaos_start(start, iteration);
+double advance_chaos(
+    double z,
+    std::uint64_t start,
+    size_t iteration
+){
+    if(z == 0.0 || z == 0.25 || z == 0.5 || z == 0.75 || z == 1.0){
+        z = draw_chaos_start(start, iteration);
+    }
     return 4.0 * z * (1.0 - z);
 }
 
 
 /**
- * @brief Average of the finite values, added up in the order of the particles. Empty if there are none.
+ * @brief Average of the finite values, added up in the order of the particles. Empty if there are
+ * none.
  */
 std::optional<double> calc_finite_mean(std::span<const double> values){
     double sum {0.0};
     size_t count {0};
     for(const double value : values){
-        if(!std::isfinite(value)) continue;
+        if(!std::isfinite(value)){
+            continue;
+        }
         sum += value;
         ++count;
     }
-    if(count == 0) return std::nullopt;
+    if(count == 0){
+        return std::nullopt;
+    }
     return sum / static_cast<double>(count);
 }
 
 } //namespace
 
 
-const std::vector<InertiaMethodInfo>& get_inertia_methods(){ return METHODS; }
+const std::vector<InertiaMethodInfo>& get_inertia_methods(){
+    return METHODS;
+}
 
 
 InertiaMethod find_inertia_method(const std::string& name){
     std::string names;
     for(const auto& info : METHODS){
-        if(info.name == name) return info.method;
+        if(info.name == name){
+            return info.method;
+        }
         names += (names.empty() ? "" : ", ") + info.name;
     }
     throw std::invalid_argument("Unknown inertia method '" + name + "'. The methods are: " + names);
@@ -155,22 +195,40 @@ InertiaParameters resolve_inertia(const InertiaSettings& settings){
         const std::optional<double>& given {settings.*field.given};
         const auto* parameter {find_parameter(info, field.name)};
         if(!parameter){
-            if(!given) continue;
+            if(!given){
+                continue;
+            }
             std::string names;
-            for(const auto& used : info.parameters) names += (names.empty() ? "" : ", ") + used.name;
-            throw std::invalid_argument("Inertia method '" + info.name + "' takes " + (names.empty() ? "no parameters" : names)
-                                        + ", got " + std::string(field.name));
+            for(const auto& used : info.parameters){
+                names += (names.empty() ? "" : ", ") + used.name;
+            }
+            throw std::invalid_argument(
+                "Inertia method '" + info.name + "' takes "
+                + (names.empty() ? "no parameters" : names) + ", got " + std::string(field.name)
+            );
         }
         const double value {given.value_or(parameter->default_value)};
-        if(!std::isfinite(value)) throw std::invalid_argument("Inertia: " + parameter->name + " must be a finite number!");
+        if(!std::isfinite(value)){
+            throw std::invalid_argument(
+                "Inertia: " + parameter->name + " must be a finite number!"
+            );
+        }
         parameters.*field.resolved = value;
     }
 
     //Methods without these parameters have 0 here, which passes.
-    if(parameters.w_min > parameters.w_max) throw std::invalid_argument("Inertia: w_min must not be larger than w_max!");
-    if(parameters.k < 0.0 || parameters.k != std::floor(parameters.k)) throw std::invalid_argument("Inertia: k must be a whole number >= 0!");
-    if(parameters.method == InertiaMethod::Oscillating && !(parameters.oscillating_fraction > 0.0 && parameters.oscillating_fraction <= 1.0))
-        throw std::invalid_argument("Inertia: oscillating_fraction must be larger than 0 and at most 1!");
+    if(parameters.w_min > parameters.w_max){
+        throw std::invalid_argument("Inertia: w_min must not be larger than w_max!");
+    }
+    if(parameters.k < 0.0 || parameters.k != std::floor(parameters.k)){
+        throw std::invalid_argument("Inertia: k must be a whole number >= 0!");
+    }
+    if(parameters.method == InertiaMethod::Oscillating
+       && !(parameters.oscillating_fraction > 0.0 && parameters.oscillating_fraction <= 1.0)){
+        throw std::invalid_argument(
+            "Inertia: oscillating_fraction must be larger than 0 and at most 1!"
+        );
+    }
     return parameters;
 }
 
@@ -185,8 +243,11 @@ std::string describe_inertia(const InertiaSettings& settings){
     out << info.name << "(";
     bool is_first {true};
     for(const auto& parameter : info.parameters){
-        const auto* field {std::find_if(std::begin(FIELDS), std::end(FIELDS), [&](const auto& f){ return f.name == parameter.name; })};
-        out << (is_first ? "" : ", ") << parameter.name << "=" << (settings.*field->given).value_or(parameter.default_value);
+        const auto* field {std::find_if(std::begin(FIELDS), std::end(FIELDS), [&](const auto& f){
+            return f.name == parameter.name;
+        })};
+        out << (is_first ? "" : ", ") << parameter.name << "="
+            << (settings.*field->given).value_or(parameter.default_value);
         is_first = false;
     }
     out << ")";
@@ -194,18 +255,36 @@ std::string describe_inertia(const InertiaSettings& settings){
 }
 
 
-size_t InertiaState::memory_size(const InertiaParameters& parameters, size_t nparticles, int iterations){
-    if(!has_particle_inertia(parameters.method)) return round_to_cache_line(static_cast<size_t>(std::max(iterations, 0)));
-    const size_t common {round_to_cache_line(1) + round_to_cache_line(nparticles)};     //common_inertia, particle_inertia.
-    if(parameters.method == InertiaMethod::IterationFitness) return common + round_to_cache_line(nparticles);
+size_t InertiaState::memory_size(
+    const InertiaParameters& parameters,
+    size_t nparticles,
+    int iterations
+){
+    if(!has_particle_inertia(parameters.method)){
+        return round_to_cache_line(static_cast<size_t>(std::max(iterations, 0)));
+    }
+    //common_inertia, particle_inertia.
+    const size_t common {round_to_cache_line(1) + round_to_cache_line(nparticles)};
+    if(parameters.method == InertiaMethod::IterationFitness){
+        return common + round_to_cache_line(nparticles);
+    }
     return common + 2 * nparticles * (sizeof(Ranked) / sizeof(double));
 }
 
 
-InertiaState::InertiaState(const InertiaParameters& parameters_, size_t nparticles_, int iterations, double* shared_memory)
-    : parameters(parameters_), nparticles(nparticles_),
-      uses_values(parameters_.method == InertiaMethod::SuccessRate || parameters_.method == InertiaMethod::IterationFitness),
-      owned_memory(shared_memory ? 0 : memory_size(parameters_, nparticles_, iterations)) {
+InertiaState::InertiaState(
+    const InertiaParameters& parameters_,
+    size_t nparticles_,
+    int iterations,
+    double* shared_memory
+)
+    : parameters(parameters_),
+      nparticles(nparticles_),
+      uses_values(
+          parameters_.method == InertiaMethod::SuccessRate
+          || parameters_.method == InertiaMethod::IterationFitness
+      ),
+      owned_memory(shared_memory ? 0 : memory_size(parameters_, nparticles_, iterations)){
 
     double* memory {shared_memory ? shared_memory : owned_memory.data()};
     if(!has_particle_inertia(parameters.method)){
@@ -231,8 +310,13 @@ InertiaState::InertiaState(const InertiaParameters& parameters_, size_t nparticl
 
 void InertiaState::initialize(unsigned long long seed){
 
-    //NaN until an inertia weight is known. Iteration 0 is the burn in, it has no velocity update and so no inertia weight.
-    std::fill(inertia_per_iteration.begin(), inertia_per_iteration.end(), std::numeric_limits<double>::quiet_NaN());
+    //NaN until an inertia weight is known. Iteration 0 is the burn in, it has no velocity update
+    //and so no inertia weight.
+    std::fill(
+        inertia_per_iteration.begin(),
+        inertia_per_iteration.end(),
+        std::numeric_limits<double>::quiet_NaN()
+    );
 
     const size_t iterations {inertia_per_iteration.size()};
     const double total {static_cast<double>(iterations)};
@@ -241,21 +325,28 @@ void InertiaState::initialize(unsigned long long seed){
 
     //Write calc_inertia(t) to the inertia weight of every iteration t = 1, 2, ..., in this order.
     auto fill_inertia = [this, iterations](auto&& calc_inertia){
-        for(size_t iteration = 1; iteration < iterations; ++iteration) inertia_per_iteration[iteration] = calc_inertia(iteration);
+        for(size_t iteration = 1; iteration < iterations; ++iteration){
+            inertia_per_iteration[iteration] = calc_inertia(iteration);
+        }
     };
 
     switch(p.method){
         case InertiaMethod::Constant:
-            fill_inertia([&](size_t){ return p.weight; });
+            fill_inertia([&](size_t){
+                return p.weight;
+            });
             break;
 
         case InertiaMethod::Linear:
-            fill_inertia([&](size_t t){ return p.w_start - (p.w_start - p.w_end) * static_cast<double>(t) / total; });
+            fill_inertia([&](size_t t){
+                return p.w_start - (p.w_start - p.w_end) * static_cast<double>(t) / total;
+            });
             break;
 
         case InertiaMethod::Exponential1:
             fill_inertia([&](size_t t){
-                return p.w_end + (p.w_start - p.w_end) * std::exp(-static_cast<double>(t) / (total / 10.0));
+                return p.w_end
+                    + (p.w_start - p.w_end) * std::exp(-static_cast<double>(t) / (total / 10.0));
             });
             break;
 
@@ -268,37 +359,47 @@ void InertiaState::initialize(unsigned long long seed){
 
         case InertiaMethod::ExponentialRegulated:
             fill_inertia([&](size_t t){
-                return (p.w_max - p.w_min - p.d1) * std::exp(1.0 / (1.0 + p.d2 * static_cast<double>(t) / total));
+                return (p.w_max - p.w_min - p.d1)
+                    * std::exp(1.0 / (1.0 + p.d2 * static_cast<double>(t) / total));
             });
             break;
 
         case InertiaMethod::Logarithmic:
             fill_inertia([&](size_t t){
-                return p.w_start + (p.w_end - p.w_start) * std::log10(1.0 + 9.0 * static_cast<double>(t) / total);
+                return p.w_start
+                    + (p.w_end - p.w_start)
+                    * std::log10(1.0 + 9.0 * static_cast<double>(t) / total);
             });
             break;
 
         case InertiaMethod::Oscillating: {
-            //k + 1.5 waves fit into the oscillating part, so it ends in a minimum and the inertia weight stays there.
+            //k + 1.5 waves fit into the oscillating part, so it ends in a minimum and the inertia
+            //weight stays there.
             const double oscillating_iterations {p.oscillating_fraction * total};
             const double period {2.0 * oscillating_iterations / (3.0 + 2.0 * p.k)};
             fill_inertia([&](size_t t){
                 const double time {static_cast<double>(t)};
-                if(time >= oscillating_iterations) return p.w_min;
-                return (p.w_min + p.w_max) / 2.0 + (p.w_max - p.w_min) / 2.0 * std::cos(2.0 * std::numbers::pi * time / period);
+                if(time >= oscillating_iterations){
+                    return p.w_min;
+                }
+                return (p.w_min + p.w_max) / 2.0
+                    + (p.w_max - p.w_min) / 2.0 * std::cos(2.0 * std::numbers::pi * time / period);
             });
             break;
         }
 
         case InertiaMethod::Random:
-            fill_inertia([&](size_t t){ return 0.5 + draw_uniform(start, t) / 2.0; });
+            fill_inertia([&](size_t t){
+                return 0.5 + draw_uniform(start, t) / 2.0;
+            });
             break;
 
         case InertiaMethod::ChaoticLinear: {
             double z {draw_chaos_start(start, 0)};
             fill_inertia([&](size_t t){
                 z = advance_chaos(z, start, t);
-                return (p.w_start - p.w_end) * static_cast<double>(iterations - t) / total + p.w_end * z;
+                return (p.w_start - p.w_end) * static_cast<double>(iterations - t) / total
+                    + p.w_end * z;
             });
             break;
         }
@@ -323,39 +424,56 @@ void InertiaState::initialize(unsigned long long seed){
             common_inertia[0] = p.w_min;
             for(size_t place = 0; place < nparticles; ++place){
                 ranking[place] = {std::numeric_limits<double>::infinity(), place};
-                particle_inertia[place] = (p.w_max - p.w_min) * static_cast<double>(place + 1) / static_cast<double>(nparticles);
+                particle_inertia[place] = (p.w_max - p.w_min) * static_cast<double>(place + 1)
+                    / static_cast<double>(nparticles);
             }
             break;
     }
 }
 
 
-void InertiaState::finish_iteration(int iteration, std::span<const double> pbest_val, double gbest_val, size_t successes){
+void InertiaState::finish_iteration(
+    int iteration,
+    std::span<const double> pbest_val,
+    double gbest_val,
+    size_t successes
+){
     const InertiaParameters& p {parameters};
     const size_t next {static_cast<size_t>(iteration) + 1};
 
     switch(p.method){
         case InertiaMethod::SuccessRate:
-            if(next >= inertia_per_iteration.size()) break;
-            inertia_per_iteration[next] = p.w_min + (p.w_max - p.w_min) * (static_cast<double>(successes) / static_cast<double>(nparticles));
+            if(next >= inertia_per_iteration.size()){
+                break;
+            }
+            inertia_per_iteration[next] = p.w_min
+                + (p.w_max - p.w_min)
+                    * (static_cast<double>(successes) / static_cast<double>(nparticles));
             break;
 
         case InertiaMethod::GlobalBest: {
-            if(next >= inertia_per_iteration.size()) break;
-            //Without any finite value there is nothing to compare: keep exploring with the largest inertia weight.
+            if(next >= inertia_per_iteration.size()){
+                break;
+            }
+            //Without any finite value there is nothing to compare: keep exploring with the largest
+            //inertia weight.
             const std::optional<double> mean {calc_finite_mean(pbest_val)};
-            inertia_per_iteration[next] = p.offset - (mean ? calc_bounded_ratio(gbest_val, *mean) : 0.0);
+            inertia_per_iteration[next] =
+                p.offset - (mean ? calc_bounded_ratio(gbest_val, *mean) : 0.0);
             break;
         }
 
         case InertiaMethod::IterationFitness: {
-            //Aggregation degree: 1 if the best value of this iteration equals the average one, so the swarm has gathered.
+            //Aggregation degree: 1 if the best value of this iteration equals the average one, so
+            //the swarm has gathered.
             const std::optional<double> mean {calc_finite_mean(values)};
             double aggregation {0.0};
             if(mean){
                 double best {std::numeric_limits<double>::infinity()};
                 for(const double value : values){
-                    if(std::isfinite(value) && value < best) best = value;
+                    if(std::isfinite(value) && value < best){
+                        best = value;
+                    }
                 }
                 aggregation = calc_bounded_ratio(best, *mean);
             }
@@ -364,37 +482,53 @@ void InertiaState::finish_iteration(int iteration, std::span<const double> pbest
         }
 
         case InertiaMethod::Rank: {
-            //Better value first, on a tie the lower index. No two particles are equal, so there is only one possible ranking.
+            //Better value first, on a tie the lower index. No two particles are equal, so there is
+            //only one possible ranking.
             auto is_better = [](const Ranked& a, const Ranked& b){
                 return a.value < b.value || (a.value == b.value && a.particle_idx < b.particle_idx);
             };
 
-            //Most particles did not improve, and those are still in order. So take the improved ones out, sort only them ...
+            //Most particles did not improve, and those are still in order. So take the improved
+            //ones out, sort only them ...
             size_t n_kept {0};
             size_t n_improved {0};
             for(const Ranked entry : ranking){
                 const double value {pbest_val[entry.particle_idx]};
-                if(value < entry.value) improved[n_improved++] = {value, entry.particle_idx};
-                else ranking[n_kept++] = entry;
+                if(value < entry.value){
+                    improved[n_improved++] = {value, entry.particle_idx};
+                }
+                else{
+                    ranking[n_kept++] = entry;
+                }
             }
-            if(n_improved == 0) break;
-            std::sort(improved.begin(), improved.begin() + static_cast<std::ptrdiff_t>(n_improved), is_better);
+            if(n_improved == 0){
+                break;
+            }
+            std::sort(
+                improved.begin(),
+                improved.begin() + static_cast<std::ptrdiff_t>(n_improved),
+                is_better
+            );
 
-            //... and merge them back in, from the last place to the first, so nothing is overwritten before it is moved.
+            //... and merge them back in, from the last place to the first, so nothing is
+            //overwritten before it is moved.
             for(size_t place = nparticles; n_improved > 0; --place){
-                const bool is_kept_worse {n_kept > 0 && is_better(improved[n_improved - 1], ranking[n_kept - 1])};
+                const bool is_kept_worse {
+                    n_kept > 0 && is_better(improved[n_improved - 1], ranking[n_kept - 1])
+                };
                 ranking[place - 1] = is_kept_worse ? ranking[--n_kept] : improved[--n_improved];
             }
 
             //The best particle has rank 1, and so the smallest inertia weight.
             for(size_t place = 0; place < nparticles; ++place){
-                particle_inertia[ranking[place].particle_idx] =
-                    (p.w_max - p.w_min) * static_cast<double>(place + 1) / static_cast<double>(nparticles);
+                particle_inertia[ranking[place].particle_idx] = (p.w_max - p.w_min)
+                    * static_cast<double>(place + 1) / static_cast<double>(nparticles);
             }
             break;
         }
 
         //Known before the run.
-        default: break;
+        default:
+            break;
     }
 }

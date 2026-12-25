@@ -83,6 +83,20 @@ For every dimension:
 
 If no dimension ended up with another particle, one random dimension follows one random other particle. So everybody always learns something from somebody else. The tournament needs two others, so CLPSO needs at least **3 particles**.
 
+**Worked out by hand.** 5 particles, 4 dimensions, seed 1, iteration 1. The personal best values are 5, 1, 4, 2 and 3 (lower is better). Particle 4 is the last one, so its $Pc$ is 0.5:
+
+| dimension | check | below 0.5? | first candidate | second candidate | exemplar |
+|---|---|---|---|---|---|
+| 0 | 0.156 | yes | $0.579 \cdot 4 = 2.3$, so 2 | $0.103 \cdot 3 = 0.3$, so 0 | 2, because 4 < 5 |
+| 1 | 0.930 | no | | | 4 (itself) |
+| 2 | 0.982 | no | | | 4 (itself) |
+| 3 | 0.464 | yes | $0.109 \cdot 4 = 0.4$, so 0 | $0.743 \cdot 3 = 2.2$, so 2, which becomes 3 | 3, because 2 < 5 |
+
+- Its exemplars are `2 4 4 3`.
+- A candidate is a place in the list of the particles that are still allowed. In dimension 3, particles 0 and 4 are out, so the list is 1, 2, 3, and place 2 is particle 3. That way no number is ever drawn twice.
+
+Particle 0 has a $Pc$ of 0.05, and its four checks (0.786, 0.705, 0.169, 0.802) all fail. So the last rule applies: the dimension is $0.542 \cdot 4 = 2.2$, so 2, and the particle is place $0.741 \cdot 4 = 2.96$, so 2, in the list 1, 2, 3, 4. That is particle 3, and the exemplars are `0 0 3 0`.
+
 ### The learning probability
 
 $$
@@ -151,6 +165,20 @@ One iteration on a cheap objective (shifted Sphere), in µs. Median of 5 rounds 
 
 `pso_detail::update_particle` in `pso.hpp` looks at the method once per particle and decides what goes into the two slots. `move_particle` does the rest, and is the same for every method. The compiler builds a separate version of it for each combination of slots, so an empty slot costs nothing and there is no check per dimension.
 
+### Finding an exemplar's coordinate
+
+All personal bests sit in one long list, `pbest_pos`, one particle after the other. The coordinate of a particle in dimension $k$ is at `particle * ndims + k`. `MixedBests` uses the same formula, with the exemplar as the particle. For particle 2 with the exemplars `2 5 2 0` and 4 dimensions:
+
+| dimension | exemplar | index | what it reads |
+|---|---|---|---|
+| 0 | 2 | $2 \cdot 4 + 0 = 8$ | its own best |
+| 1 | 5 | $5 \cdot 4 + 1 = 21$ | the best of particle 5 |
+| 2 | 2 | $2 \cdot 4 + 2 = 10$ | its own best |
+| 3 | 0 | $0 \cdot 4 + 3 = 3$ | the best of particle 0 |
+
+- The particle can change with every dimension, but `+ k` always keeps the same dimension. A coordinate never ends up in another dimension.
+- An exemplar is at most $n - 1$, so the largest index is $(n - 1) \cdot d + (d - 1) = n \cdot d - 1$, the last number of the list.
+
 ### Two phases
 
 In the standard PSO, nobody else looks at a particle's personal best during an iteration, so it is updated right after the evaluation. In CLPSO others read it. If it changed while they move, the result would depend on which thread was faster. So the iteration has two phases:
@@ -207,8 +235,16 @@ This is made to be extended. First fill in the facts, then write the `case`.
 
 ```cpp
 case LearningMethod::Hybrid:
-    learning_state.refresh_exemplars(particle_idx, iteration, swarm_state.pbest_val, wyrand::stream_start(settings.seed));
-    move(MixedBests{swarm_state.pbest_pos.data(), &learning_state.exemplars[row], swarm_state.ndims}, GlobalBest{swarm_state.gbest_pos.data()});
+    learning_state.refresh_exemplars(
+        particle_idx,
+        iteration,
+        swarm_state.pbest_val,
+        wyrand::stream_start(settings.seed)
+    );
+    move(
+        MixedBests{swarm_state.pbest_pos.data(), &learning_state.exemplars[row], swarm_state.ndims},
+        GlobalBest{swarm_state.gbest_pos.data()}
+    );
     break;
 ```
 
