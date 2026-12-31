@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core>=0.11", "pybind11>=3.0"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "gradfreeoptimizers"
-version = "0.1.0"
+dynamic = ["version"]  # Read from src/gfo/__init__.py.
 description = "A C++ powered collection of gradient free optimizers with a Python interface."
 readme = "README.md"
 license = "MIT"
@@ -19,20 +19,43 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Needed by scripts/build.py to compile the C++ extension (gfo._pso).
-build = ["pybind11>=2.12"]
+# Needed by scripts/build.py, which builds the C++ extension (gfo._pso) in place.
+# pip install . gets these by itself.
+build = ["pybind11>=3.0", "cmake>=3.20", "ninja"]
 # Needed by scripts/benchmark_pymoo.py.
 benchmark = ["pymoo>=0.6.1"]
 dev = ["pytest>=7.4"]
 all = ["gradfreeoptimizers[build,benchmark,dev]"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["gfo*"]
+# pip install . and python -m build: scikit-build-core runs CMakeLists.txt and packs the
+# extension together with the Python files.
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+wheel.packages = ["src/gfo"]
+sdist.exclude = [".github", "benchmarks", "figures"]
 
-[tool.setuptools.package-data]
-# The compiled extension is built in place by scripts/build.py.
-gfo = ["*.pyd", "*.so"]
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "src/gfo/__init__.py"
+
+# Wheels for PyPI, built by .github/workflows/wheels.yml.
+[tool.cibuildwheel]
+build-frontend = "build"
+# Not built: Python without the GIL ("t"), Linux with musl instead of glibc, 32 bit.
+skip = ["cp3??t-*", "*-musllinux_*", "*-manylinux_i686", "*-win32"]
+# Every wheel is installed and tested. The full test suite runs in tests.yml.
+test-requires = ["pytest>=7.4"]
+test-command = "python -m pytest -q {project}/tests/test_pso_gold.py {project}/tests/test_pso_rng.py {project}/tests/test_pso_modes.py {project}/tests/test_pso_api.py {project}/tests/test_pso_workers.py"
+
+[tool.cibuildwheel.windows]
+# The compiler is GCC from MSYS2. Without this, CMake would choose Visual Studio.
+environment = { CMAKE_GENERATOR = "Ninja", CXX = "g++" }
+
+[tool.cibuildwheel.macos]
+before-all = "brew install libomp"
+# The wheel contains Homebrew's libomp, which needs at least the macOS it was built for: the
+# one of the runner. Must match the runner in wheels.yml.
+environment = { MACOSX_DEPLOYMENT_TARGET = "15.0" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

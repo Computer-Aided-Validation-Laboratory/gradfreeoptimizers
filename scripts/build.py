@@ -1,4 +1,4 @@
-"""Build the C++ extension (gfo._pso) and/or the C++ example program.
+"""Build the C++ extension (gfo._pso) and/or the C++ example program in place.
 
 Usage (from anywhere, with the project's Python environment active):
 
@@ -6,12 +6,15 @@ Usage (from anywhere, with the project's Python environment active):
     python scripts/build.py --target example   # C++ example -> build/gfo_example
     python scripts/build.py --target all --cxx path/to/g++ --native
 
-The C++ example program is examples/cpp_example.cpp.
+This is for work on the C++ code: only files that have changed are compiled
+again. To just use gfo, ``pip install .`` is enough.
+
+The script only calls CMake. The sources and compiler flags are in
+CMakeLists.txt.
 
 On Windows the default compiler is MSYS2 ucrt64 g++
 (C:/msys64/ucrt64/bin/g++.exe), override it with --cxx or the CXX environment
-variable. The GCC runtime, OpenMP and winpthread are linked statically, so the
-module only needs the Python DLL.
+variable.
 """
 
 import argparse
@@ -32,24 +35,10 @@ except ImportError as exc:
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT / "src"
-PACKAGE_DIR = SRC_DIR / "gfo"
 BUILD_DIR = ROOT / "build"
 
-MODULE_NAME = "_pso"
-ENGINE_SOURCES = (
-    SRC_DIR / "pso" / "pso.cpp",
-    SRC_DIR / "pso" / "pso_diagnostics.cpp",
-    SRC_DIR / "pso" / "inertia" / "inertia.cpp",
-    SRC_DIR / "pso" / "learning" / "learning.cpp",
-)
-EXTENSION_SOURCES = (*ENGINE_SOURCES, SRC_DIR / "pso" / "pso_bindings.cpp")
-EXAMPLE_SOURCES = (ROOT / "examples" / "cpp_example.cpp", *ENGINE_SOURCES)
-EXAMPLE_NAME = "gfo_example"
-
 WINDOWS_DEFAULT_CXX = Path("C:/msys64/ucrt64/bin/g++.exe")
-CXX_STANDARD = "-std=c++23"
 IS_WINDOWS = sys.platform == "win32"
-IS_MACOS = sys.platform == "darwin"
 
 
 class ETarget(Enum):
@@ -68,9 +57,28 @@ def run_command(cmd: list[str], env: dict[str, str]) -> None:
         sys.exit(f"\nBuild failed (exit code {result.returncode}).")
 
 
+def find_compiler(requested: str | None) -> Path:
+    """Find the C++ compiler: ``requested``, $CXX, the platform's default."""
+    candidates: list[str | None] = [requested, os.environ.get("CXX")]
+    if IS_WINDOWS:
+        candidates.append(str(WINDOWS_DEFAULT_CXX))
+    # c++ is Clang on macOS. There, g++ is only another name for it.
+    candidates += ["g++", "c++"]
+    for candidate in candidates:
+        resolved: str | None = shutil.which(candidate) if candidate else None
+        if resolved is not None:
+            return Path(resolved)
+    sys.exit("ERROR: no C++ compiler found. Pass --cxx or set CXX.")
+
+
+def format_switch(is_on: bool) -> str:
+    """Write a CMake option."""
+    return "ON" if is_on else "OFF"
+
+
 def main() -> None:
     """Parse the arguments and build."""
-    parser = argparse.ArgumentParser(description="Build the gfo C++ extension.")
+    parser = argparse.ArgumentParser(description="Build the C++ part of gfo in place.")
     parser.add_argument(
         "--target",
         choices=[target.value for target in ETarget],
@@ -91,80 +99,52 @@ def main() -> None:
     parser.add_argument("--debug", action="store_true", help="Debug build (-O0 -g).")
     args = parser.parse_args()
     target = ETarget(args.target)
+    builds_extension: bool = target in (ETarget.EXTENSION, ETarget.ALL)
+    builds_example: bool = target in (ETarget.EXAMPLE, ETarget.ALL)
 
-    # Compiler: --cxx, then $CXX, then MSYS2 (Windows), then g++ on the PATH.
-    candidates: list[str | None] = [args.cxx, os.environ.get("CXX")]
-    if IS_WINDOWS:
-        candidates.append(str(WINDOWS_DEFAULT_CXX))
-    candidates.append("g++")
-    cxx: Path | None = None
-    for candidate in candidates:
-        resolved: str | None = shutil.which(candidate) if candidate else None
-        if resolved is not None:
-            cxx = Path(resolved)
-            break
-    if cxx is None:
-        sys.exit("ERROR: no C++ compiler found. Pass --cxx or set CXX.")
+    cxx: Path = find_compiler(args.cxx)
     print(f"Compiler: {cxx}")
 
-    # The compiler's own folder goes first on the PATH (MinGW needs its DLLs).
+    # The compiler's own folder goes first on the PATH: MinGW needs its DLLs, and MSYS2
+    # also has cmake and ninja there. pip installs both next to this Python.
     env: dict[str, str] = dict(os.environ)
-    env["PATH"] = str(cxx.parent) + os.pathsep + env.get("PATH", "")
+    folders: list[str] = [str(cxx.parent), sysconfig.get_path("scripts")]
+    env["PATH"] = os.pathsep.join([*folders, env.get("PATH", "")])
+    cmake: str | None = shutil.which("cmake", path=env["PATH"])
+    ninja: str | None = shutil.which("ninja", path=env["PATH"])
+    if cmake is None or ninja is None:
+        sys.exit('ERROR: cmake or ninja not found. Run: pip install -e ".[build]"')
 
-    # No fused multiply-add contraction: results stay bit-identical with and
-    # without --native, and match the Python reference engine in the tests.
-    common_flags: list[str] = [
-        CXX_STANDARD,
-        f"-I{SRC_DIR}",
-        "-Wall",
-        "-Wextra",
-        "-ffp-contract=off",
-    ]
-    common_flags += ["-O0", "-g"] if args.debug else ["-O3", "-DNDEBUG"]
-    if args.native:
-        common_flags.append("-march=native")
-    if not args.no_openmp:
-        common_flags.append("-fopenmp")
-    if IS_WINDOWS:
-        # Static GCC runtime, OpenMP and winpthread: no MSYS2 DLLs at run time.
-        common_flags.append("-static")
+    # Every combination of platform, Python, compiler and build type has its own folder,
+    # because CMake cannot change these in an existing one.
+    build_type: str = "Debug" if args.debug else "Release"
+    python_tag: str = f"{sysconfig.get_platform()}-{sys.implementation.cache_tag}"
+    build_dir: Path = BUILD_DIR / f"{python_tag}-{cxx.stem}-{build_type}".lower()
 
-    if target in (ETarget.EXTENSION, ETarget.ALL):
-        suffix: str = sysconfig.get_config_var("EXT_SUFFIX")
-        output: Path = PACKAGE_DIR / f"{MODULE_NAME}{suffix}"
+    configure: list[str] = [cmake, "-S", str(ROOT), "-B", str(build_dir), "-G", "Ninja"]
+    definitions: dict[str, str] = {
+        "CMAKE_MAKE_PROGRAM": Path(ninja).as_posix(),
+        "CMAKE_CXX_COMPILER": cxx.as_posix(),
+        "CMAKE_BUILD_TYPE": build_type,
+        "Python_EXECUTABLE": Path(sys.executable).as_posix(),
+        "pybind11_DIR": Path(pybind11.get_cmake_dir()).as_posix(),
+        "GFO_IN_PLACE": "ON",
+        "GFO_BUILD_PYTHON": format_switch(builds_extension),
+        "GFO_BUILD_EXAMPLE": format_switch(builds_example),
+        "GFO_OPENMP": format_switch(not args.no_openmp),
+        "GFO_NATIVE": format_switch(args.native),
+    }
+    configure += [f"-D{name}={value}" for name, value in definitions.items()]
+    run_command(configure, env)
+    run_command([cmake, "--build", str(build_dir)], env)
 
-        # Windows links the Python import library, Linux and macOS resolve the
-        # Python symbols when the module is loaded.
-        link_flags: list[str] = []
-        if IS_MACOS:
-            link_flags = ["-undefined", "dynamic_lookup"]
-        if IS_WINDOWS:
-            version = f"{sys.version_info.major}{sys.version_info.minor}"
-            library = Path(sys.base_prefix) / "libs" / f"python{version}.lib"
-            if not library.is_file():
-                sys.exit(f"ERROR: Python import library not found: {library}")
-            link_flags = [str(library)]
-
-        include_dirs: list[str] = [
-            pybind11.get_include(),
-            sysconfig.get_path("include"),
-        ]
-        cmd: list[str] = [str(cxx), "-shared"] + common_flags
-        if not IS_WINDOWS:
-            cmd += ["-fPIC", "-fvisibility=hidden"]
-        cmd += [f"-I{path}" for path in dict.fromkeys(include_dirs)]
-        cmd += [str(source) for source in EXTENSION_SOURCES]
-        cmd += ["-o", str(output)] + link_flags
-
-        print(f"Building {output.name} for Python {sys.version.split()[0]}")
-        run_command(cmd, env)
-        print(f"Built: {output}\n")
-
+    if builds_extension:
         # Import the fresh module in a clean interpreter.
         check_code = (
             "import gfo._pso as m; "
             "print(f'Import check passed: openmp={m.openmp}, "
-            "max_threads={m.max_threads}')"
+            "max_threads={m.max_threads}')\n"
+            "print(f'Built: {m.__file__}')"
         )
         check_env: dict[str, str] = dict(os.environ)
         check_env["PYTHONPATH"] = (
@@ -176,17 +156,8 @@ def main() -> None:
         if check.returncode != 0:
             sys.exit("Import check FAILED: the module was built but cannot be loaded.")
 
-    if target in (ETarget.EXAMPLE, ETarget.ALL):
-        BUILD_DIR.mkdir(exist_ok=True)
-        executable_suffix: str = ".exe" if IS_WINDOWS else ""
-        example: Path = BUILD_DIR / f"{EXAMPLE_NAME}{executable_suffix}"
-        cmd = [str(cxx)] + common_flags
-        cmd += [str(source) for source in EXAMPLE_SOURCES]
-        cmd += ["-o", str(example)]
-
-        print(f"Building the C++ example {example.name}")
-        run_command(cmd, env)
-        print(f"Built: {example}\n")
+    if builds_example:
+        print(f"Built: {BUILD_DIR / ('gfo_example' + ('.exe' if IS_WINDOWS else ''))}")
 
 
 if __name__ == "__main__":

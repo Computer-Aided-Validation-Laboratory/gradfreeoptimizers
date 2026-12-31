@@ -48,7 +48,7 @@ from reference_learning import (
 METHODS: dict[str, dict[str, float]] = _pso.learning_methods()
 DEFAULTS: dict[str, float] = METHODS["comprehensive"]
 INERTIA_METHODS = list(_pso.inertia_methods())
-README = Path(gfo.__file__).resolve().parents[1] / "pso" / "learning" / "README.md"
+README = Path(__file__).resolve().parents[1] / "src" / "pso" / "learning" / "README.md"
 
 RUN = {"d": 3, "n_particles": 14, "iterations": 40, "seed": 7}
 COEFFICIENTS = {

@@ -377,8 +377,10 @@ def test_run_is_identical_in_a_fresh_process(omp_threads: str | None) -> None:
     environment (OMP_NUM_THREADS) or the number of threads.
     """
     env = dict(os.environ)
+    # The folder of the gfo under test: src/, or site-packages if it is installed.
+    package_parent = Path(gfo.__file__).resolve().parents[1]
     env["PYTHONPATH"] = os.pathsep.join(
-        [str(TESTS_DIR), str(TESTS_DIR.parent / "src"), env.get("PYTHONPATH", "")]
+        [str(TESTS_DIR), str(package_parent), env.get("PYTHONPATH", "")]
     )
     env.pop("OMP_NUM_THREADS", None)
     if omp_threads is not None:
