@@ -100,11 +100,11 @@ struct IterationTimes {
     double output_s {0.0};
 };
 
-//Add the times of one iteration and its nparticles evaluations to total.
+//Add the times and the number of evaluations of one iteration to total.
 void add_iteration(
     PSODiagnostics& total,
     const IterationTimes& times,
-    size_t nparticles
+    size_t evaluations
 );
 
 

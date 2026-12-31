@@ -455,6 +455,15 @@ PYBIND11_MODULE(_pso, m){
         .def_readwrite("refreshing_gap", &LearningSettings::refreshing_gap)
         .def_readwrite("pc_min", &LearningSettings::pc_min)
         .def_readwrite("pc_max", &LearningSettings::pc_max)
+        .def_readwrite("perturbation", &LearningSettings::perturbation)
+        .def_readwrite("perturbation_inertia", &LearningSettings::perturbation_inertia)
+        .def_readwrite("perturbation_std", &LearningSettings::perturbation_std)
+        .def_readwrite("ranked_probabilities", &LearningSettings::ranked_probabilities)
+        .def_readwrite("pc_max_start", &LearningSettings::pc_max_start)
+        .def_readwrite("pc_max_end", &LearningSettings::pc_max_end)
+        .def_readwrite("exploit_ratio", &LearningSettings::exploit_ratio)
+        .def_readwrite("exploit_bound", &LearningSettings::exploit_bound)
+        .def_readwrite("share_trials", &LearningSettings::share_trials)
         .def("__repr__", [](const LearningSettings& s){
             return "LearningSettings(" + describe_learning(s) + ")";
         });
@@ -465,13 +474,19 @@ PYBIND11_MODULE(_pso, m){
             for(const auto& info : get_learning_methods()){
                 py::dict parameters;
                 for(const auto& parameter : info.parameters){
-                    parameters[py::str(parameter.name)] = parameter.default_value;
+                    //Switches are shown as True and False.
+                    if(parameter.is_switch){
+                        parameters[py::str(parameter.name)] = parameter.default_value != 0.0;
+                    }
+                    else{
+                        parameters[py::str(parameter.name)] = parameter.default_value;
+                    }
                 }
                 methods[py::str(info.name)] = parameters;
             }
             return methods;
         },
-        "Every learning method: {name: {parameter: default}}."
+        "Every learning method: {name: {parameter: default}}. The default inf means no limit."
     );
 
     //SETTINGS.
@@ -690,6 +705,19 @@ PYBIND11_MODULE(_pso, m){
         py::arg("count"),
         "Raw 64-bit numbers of the run's random stream (wyrand), "
         "positions start ... start + count - 1."
+    );
+    m.def(
+        "standard_normals",
+        [](const std::vector<double>& probabilities){
+            std::vector<double> values;
+            for(const double probability : probabilities){
+                values.push_back(get_standard_normal(probability));
+            }
+            return to_numpy(values);
+        },
+        py::arg("probabilities"),
+        "Standard normal numbers for uniform numbers on [0, 1), see distributions.hpp. "
+        "For the tests."
     );
     m.def(
         "random_units",

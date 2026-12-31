@@ -14,6 +14,7 @@
  *      for every iteration:
  *          while there are particles left:
  *              take the next group of particles
+ *              learn                               (only learning methods with uses_trials)
  *              move them                           (on threads_per_worker threads)
  *              evaluate them in one call
  *              update their personal bests
@@ -46,6 +47,7 @@
  *      inertia weights   (InertiaState::memory_size)
  *      learning          (LearningState::memory_size)
  *      values            (nparticles, only with reads_other_bests)
+ *      intervals         (workers x BestIntervals::memory_size, only with uses_intervals)
  *      lo                (ndims)
  *      hi                (ndims)
  *      loss history      (iterations)
@@ -111,6 +113,8 @@ struct SharedRun {
     //Number of completed iterations.
     alignas(CACHE_LINE_BYTES) std::atomic<int> finished;
     alignas(CACHE_LINE_BYTES) std::atomic<int> aborted;  //1: stop as soon as possible.
+    //Evaluations in the learn steps of all iterations. Updated by the last worker to arrive.
+    long long trials;
 };
 
 /**
@@ -140,6 +144,7 @@ struct alignas(CACHE_LINE_BYTES) WorkerBest {
     double value;         //Best improved personal best among its particles, or +infinity.
     size_t particle_idx;  //Particle with this value.
     size_t successes;     //Number of improved particles, if the inertia method uses it.
+    size_t trials;        //Number of evaluations in the learn step.
 };
 
 
@@ -150,6 +155,21 @@ struct alignas(CACHE_LINE_BYTES) WorkerBest {
 inline size_t count_values(const LearningParameters& learning_parameters, size_t nparticles){
     return get_learning_info(learning_parameters.method).reads_other_bests
         ? round_to_cache_line(nparticles)
+        : 0;
+}
+
+
+/**
+ * @brief Number of doubles needed for the intervals of the personal bests, one object per worker. 0
+ * if the learning method does not use them.
+ */
+inline size_t count_intervals(
+    const LearningParameters& learning_parameters,
+    size_t ndims,
+    int workers
+){
+    return get_learning_info(learning_parameters.method).uses_intervals
+        ? static_cast<size_t>(std::max(workers, 0)) * BestIntervals::memory_size(ndims)
         : 0;
 }
 
@@ -166,9 +186,10 @@ struct SharedArrays {
     double* inertia_memory;    //Block of the inertia weights, see InertiaState.
     double* learning_memory;   //Block of the learning method, see LearningState. Can be empty.
     double* values;            //Objective value of every particle. Can be empty, see count_values.
+    double* intervals_memory;  //Intervals of every worker. Can be empty, see count_intervals.
     double* lo;                //Lower bounds, one per dimension.
     double* hi;                //Upper bounds, one per dimension.
-    double* loss_history;      //Global best value, one per iteration.
+    double* loss_history;      //Best value found so far, one per iteration.
 
     SharedArrays(
         std::byte* memory,
@@ -191,7 +212,8 @@ struct SharedArrays {
             inertia_memory + InertiaState::memory_size(inertia_parameters, nparticles, iterations);
         values =
             learning_memory + LearningState::memory_size(learning_parameters, nparticles, ndims);
-        lo = values + count_values(learning_parameters, nparticles);
+        intervals_memory = values + count_values(learning_parameters, nparticles);
+        lo = intervals_memory + count_intervals(learning_parameters, ndims, workers);
         hi = lo + ndims;
         loss_history = hi + ndims;
     }
@@ -247,10 +269,27 @@ inline size_t memory_size(
         )
         + LearningState::memory_size(learning_parameters, settings.particles, ndims)
         + count_values(learning_parameters, settings.particles)
+        + count_intervals(learning_parameters, ndims, workers)
         + static_cast<size_t>(std::max(settings.iterations, 0))
     };
     return sizeof(SharedRun) + static_cast<size_t>(std::max(workers, 0)) * sizeof(WorkerBest)
         + doubles * sizeof(double);
+}
+
+
+/**
+ * @brief Intervals of the personal bests, one object per worker. Without memory if the learning
+ * method does not use them.
+ */
+inline std::vector<BestIntervals> split_worker_intervals(
+    const SharedRun& run,
+    const SharedArrays& arrays
+){
+    const size_t workers {static_cast<size_t>(run.workers)};
+    if(!get_learning_info(run.learning_parameters.method).uses_intervals){
+        return std::vector<BestIntervals>(workers);
+    }
+    return pso_detail::split_intervals(arrays.intervals_memory, workers, run.ndims);
 }
 
 
@@ -332,6 +371,9 @@ inline void prepare_run(
         run->learning_parameters, settings.particles, ndims, arrays.learning_memory
     );
     learning_state.initialize();
+    for(BestIntervals& part : split_worker_intervals(*run, arrays)){
+        part.reset();
+    }
 }
 
 
@@ -418,9 +460,8 @@ bool run_worker(std::byte* memory, Objective& objective){
     const int threads {run.threads_per_worker};
     const SharedArrays arrays {get_arrays(memory)};
     //fetch_add returns the value before the addition, so every worker gets a different index.
-    WorkerBest& shared_best {
-        arrays.worker_bests[run.joined.fetch_add(1, std::memory_order_relaxed)]
-    };
+    const auto worker_idx {run.joined.fetch_add(1, std::memory_order_relaxed)};
+    WorkerBest& shared_best {arrays.worker_bests[worker_idx]};
     GBSwarmTopology swarm_state(nparticles, ndims, arrays.swarm);
     InertiaState inertia_state(
         run.inertia_parameters,
@@ -434,12 +475,15 @@ bool run_worker(std::byte* memory, Objective& objective){
         ndims,
         arrays.learning_memory
     );
+    std::vector<BestIntervals> intervals {split_worker_intervals(run, arrays)};
+    BestIntervals& own_intervals {intervals[static_cast<size_t>(worker_idx)]};
 
     //Data of this worker only: bounds, settings, and the positions and values of the current group.
     const std::vector<double> search_lo(arrays.lo, arrays.lo + ndims);
     const std::vector<double> search_hi(arrays.hi, arrays.hi + ndims);
     std::vector<double> xphys(group_size * ndims);
     std::vector<double> fvals(group_size);
+    LearnerList learner_list;
     PSOSettings settings;
     settings.acceleration1 = run.acceleration1;
     settings.acceleration2 = run.acceleration2;
@@ -451,7 +495,7 @@ bool run_worker(std::byte* memory, Objective& objective){
         //PARALLEL PHASE: all workers move and evaluate particles.
 
         //Best improved personal best among this worker's particles.
-        WorkerBest best {std::numeric_limits<double>::infinity(), 0, 0};
+        WorkerBest best {std::numeric_limits<double>::infinity(), 0, 0, 0};
         while(true){
 
             //1. Take the next group: particles first ... first + count - 1. fetch_add reads and
@@ -467,7 +511,37 @@ bool run_worker(std::byte* memory, Objective& objective){
             //The last group can be smaller.
             const size_t count {std::min(group_size, nparticles - first)};
 
-            //2. Move the particles of the group. With static scheduling each thread gets one block
+            //2. Learn step, once there are personal bests. It can take many calls of the objective,
+            //   so check before each one whether the run was aborted.
+            if(learning_state.uses_trials && iteration > 0){
+                auto evaluate = [&](
+                    const double* X,
+                    size_t n,
+                    size_t dim,
+                    double* values
+                ){
+                    if(run.aborted.load(std::memory_order_relaxed)){
+                        return false;
+                    }
+                    objective(X, n, dim, values);
+                    return true;
+                };
+                best.trials += learn_dimensions(
+                    learning_state,
+                    pso_detail::get_learn_input(swarm_state, search_lo, search_hi),
+                    first,
+                    count,
+                    evaluate,
+                    xphys.data(),
+                    fvals.data(),
+                    learner_list
+                );
+                if(run.aborted.load(std::memory_order_relaxed)){
+                    return false;
+                }
+            }
+
+            //3. Move the particles of the group. With static scheduling each thread gets one block
             //   of consecutive particles, so threads rarely write to the same cache line.
             #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
             for(size_t k = 0; k < count; ++k){
@@ -487,10 +561,10 @@ bool run_worker(std::byte* memory, Objective& objective){
                 );
             }
 
-            //3. Evaluate the group.
+            //4. Evaluate the group.
             objective(static_cast<const double*>(xphys.data()), count, ndims, fvals.data());
 
-            //4. Update the personal bests, or store the values if the personal bests must not
+            //5. Update the personal bests, or store the values if the personal bests must not
             //   change yet. The best value and the number of successes are collected locally and
             //   shared once at the end, because frequent writes to shared memory are slow.
             if(learning_state.reads_other_bests){
@@ -510,21 +584,29 @@ bool run_worker(std::byte* memory, Objective& objective){
                         best.successes
                     );
                 }
-                //Not improved (also true for NaN).
-                if(!(fvals[k] < swarm_state.pbest_val[particle_idx])){
-                    continue;
+                if(learning_state.uses_intervals){
+                    pso_detail::include_personal_best(
+                        own_intervals,
+                        swarm_state,
+                        particle_idx,
+                        fvals[k]
+                    );
                 }
+                //False for NaN.
+                const bool improved {fvals[k] < swarm_state.pbest_val[particle_idx]};
                 if(!learning_state.reads_other_bests){
                     pso_detail::update_personal_best(swarm_state, particle_idx, fvals[k]);
+                    learning_state.record_result(particle_idx, improved);
                 }
                 //A worker's groups have increasing indices, so on a tie the lowest index is kept.
-                if(fvals[k] < best.value){
-                    best = {fvals[k], particle_idx, best.successes};
+                if(improved && fvals[k] < best.value){
+                    best.value = fvals[k];
+                    best.particle_idx = particle_idx;
                 }
             }
         }
 
-        //5. No particles left: share this worker's result.
+        //6. No particles left: share this worker's result.
         shared_best = best;
 
         //SERIAL PHASE: the last worker to arrive completes the iteration, the others wait.
@@ -536,8 +618,18 @@ bool run_worker(std::byte* memory, Objective& objective){
                     {arrays.values, nparticles}
                 );
             }
+            if(learning_state.uses_intervals){
+                pso_detail::finish_intervals(learning_state, intervals, arrays.lo, arrays.hi);
+            }
             update_global_best(swarm_state, arrays.worker_bests, run.workers);
-            arrays.loss_history[iteration] = swarm_state.gbest_val;
+            if(learning_state.uses_trials){
+                pso_detail::finish_trials(swarm_state, learning_state);
+                for(int k = 0; k < run.workers; ++k){
+                    run.trials += static_cast<long long>(arrays.worker_bests[k].trials);
+                }
+            }
+            arrays.loss_history[iteration] =
+                pso_detail::get_reported_best(swarm_state, learning_state).value;
 
             //Inertia weights of the next iteration.
             size_t successes {0};
@@ -577,18 +669,28 @@ inline PSOResult collect_run(std::byte* memory){
     const SharedArrays arrays {get_arrays(memory)};
     const GBSwarmTopology swarm_state(run.nparticles, run.ndims, arrays.swarm);
 
+    const LearningState learning_state(
+        run.learning_parameters,
+        run.nparticles,
+        run.ndims,
+        arrays.learning_memory
+    );
+    const pso_detail::ReportedBest best {
+        pso_detail::get_reported_best(swarm_state, learning_state)
+    };
+
     PSOResult result;
-    result.best_val = swarm_state.gbest_val;
+    result.best_val = best.value;
     result.best_pos.resize(run.ndims);
     for(size_t d = 0; d < run.ndims; ++d){
-        result.best_pos[d] =
-            arrays.lo[d] + swarm_state.gbest_pos[d] * (arrays.hi[d] - arrays.lo[d]);
+        result.best_pos[d] = arrays.lo[d] + best.position[d] * (arrays.hi[d] - arrays.lo[d]);
     }
     result.loss_history.assign(arrays.loss_history, arrays.loss_history + run.iterations);
     result.inertia_history =
         InertiaState(run.inertia_parameters, run.nparticles, run.iterations, arrays.inertia_memory)
             .collect_history();
-    result.evaluations = static_cast<long long>(run.nparticles) * run.iterations;
+    result.evaluations =
+        static_cast<long long>(run.nparticles) * run.iterations + run.trials;
     result.diagnostics = PSODiagnostics(run.workers * run.threads_per_worker, false, false);
     result.diagnostics.evaluations = result.evaluations;
     result.diagnostics.total_s = pso_detail::seconds_between(run.started, pso_detail::Clock::now());

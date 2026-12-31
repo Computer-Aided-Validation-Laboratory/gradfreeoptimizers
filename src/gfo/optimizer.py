@@ -135,7 +135,8 @@ def pso(
     learning : LearningSettings, optional
         Which best positions attract a particle. Default: its personal best and
         the global best (standard PSO). See ``gfo.LearningSettings`` for the
-        alternatives, such as CLPSO for problems with many local minima::
+        alternatives (CLPSO, ECLPSO, DLS), such as CLPSO for problems with many
+        local minima::
 
             learning_settings = gfo.LearningSettings("comprehensive")
             gfo.pso(objective, lo, hi, d=10, learning=learning_settings)
@@ -143,7 +144,7 @@ def pso(
     acceleration1, acceleration2 : float
         Strength of the attraction to the personal best (cognitive) and to the
         global best (social). The defaults are the constriction values of Clerc
-        and Kennedy. CLPSO only uses ``acceleration1``.
+        and Kennedy. CLPSO and ECLPSO only use ``acceleration1``.
     max_velocity_rate : float
         Largest velocity in each dimension, as a fraction of the domain width
         per iteration. Values that are too large can keep the swarm from
@@ -188,11 +189,12 @@ def pso(
     optimizer_dir : str
         Subfolder of ``run_dir`` for the files of the optimizer.
     save_loss : bool
-        Write the global best value of every iteration to ``loss.csv``.
+        Write the best value found so far, for every iteration, to ``loss.csv``.
     save_history : bool
-        Write every evaluated point to ``history.csv`` (columns iteration,
-        particle, x0 ... x{d-1}, f) and the bounds to ``domain.csv``.
-        ``gfo.post`` makes figures from these files. The file has
+        Write the points that the particles moved to, to ``history.csv``
+        (columns iteration, particle, x0 ... x{d-1}, f), and the bounds to
+        ``domain.csv``. ``gfo.post`` makes figures from these files. The trials
+        of DLS are not included. The file has
         ``n_particles * iterations`` rows, so long runs become much slower and
         produce large files: 500 particles, 50 dimensions and 200 iterations
         give about 72 MB.
@@ -204,12 +206,13 @@ def pso(
 
         - ``best_pos``: best position found, shape (d,).
         - ``best_val``: objective value at ``best_pos``.
-        - ``loss_history``: global best value after every iteration, shape
+        - ``loss_history``: best value found after every iteration, shape
           (iterations,).
         - ``inertia_history``: inertia weight of every iteration, shape
           (iterations,). NaN for iteration 0, which has no velocity update.
           None for methods with a separate weight for each particle.
-        - ``evaluations``: number of evaluated points.
+        - ``evaluations``: number of evaluated points, including the trials of
+          DLS.
         - ``diagnostics``: timings in seconds.
 
     Raises

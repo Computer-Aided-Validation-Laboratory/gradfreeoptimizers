@@ -253,3 +253,26 @@ COMPREHENSIVE_SOLVED_CASES: tuple[SolvedCase, ...] = (
     SolvedCase("Ackley", 10, 1e-4, 10),
     SolvedCase("Schwefel", 10, 1e-5, 9),
 )
+
+
+#### ENHANCED COMPREHENSIVE LEARNING (ECLPSO) ####
+# Same budget and inertia weight as for CLPSO. It is more precise, because the
+# swarm searches closely once it agrees on a dimension.
+# Measured on 2026-12-31 on 40 seeds. Largest error: Sphere 0, Rastrigin
+# 3.4e-8, Ackley 4.4e-16. Schwefel: 39 of 40 solved, the other one 1.2e2.
+ENHANCED_SOLVED_CASES: tuple[SolvedCase, ...] = (
+    SolvedCase("Sphere", 10, 1e-20, 10),
+    SolvedCase("Rastrigin", 10, 1e-6, 9),
+    SolvedCase("Ackley", 10, 1e-13, 10),
+    SolvedCase("Schwefel", 10, 1e-5, 8),
+)
+
+
+#### DIMENSIONAL LEARNING (DLS) ####
+# Default inertia weight, 500 iterations.
+# Measured on 2026-12-31 on 40 seeds. Largest error: Sphere 0, Ackley 4.4e-16.
+# Rastrigin: 27 of 40 solved, none without share_trials.
+DIMENSIONAL_SOLVED_CASES: tuple[SolvedCase, ...] = (
+    SolvedCase("Sphere", 10, 1e-20, 10),
+    SolvedCase("Ackley", 10, 1e-13, 10),
+)

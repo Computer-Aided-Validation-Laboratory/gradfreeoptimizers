@@ -1,18 +1,22 @@
-"""Pure-Python version of the comprehensive learning method (CLPSO): the oracle
-of the learning tests.
+"""Pure-Python versions of the learning methods: the oracle of the learning tests.
 
 Written from the rules in src/pso/learning/README.md, not translated from the
-C++. The exemplars of an iteration are calculated from every value evaluated so
-far, without keeping any state in between: when a particle last chose, and what
-the personal bests were at that moment, is worked out again each time. The
-engine counts and updates step by step, so a mistake in that bookkeeping shows.
+C++. The engine counts and updates step by step. Here, as much as possible is
+calculated again in every iteration from every value evaluated so far, without
+keeping any state in between: when a particle last chose, and what the personal
+bests were at that moment. So a mistake in that bookkeeping shows.
+
+Each method has a function that builds the ``learning`` argument of
+``run_reference_pso``.
 """
 
 import math
+from collections.abc import Callable
+from statistics import NormalDist
 
 import numpy as np
 
-from reference_engine import MASK_64, calc_cell
+from reference_engine import MASK_64, ReferenceSwarm, ReferenceTargets, calc_cell
 from reference_inertia import draw_unit
 
 # The learning numbers start here in the run's stream, 3 d + 2 per iteration
@@ -131,3 +135,174 @@ def calc_reference_exemplars(
             )
         )
     return np.array(rows)
+
+
+def build_comprehensive_rule(
+    parameters: dict[str, float], *, d: int, seed: int
+) -> Callable[[ReferenceSwarm], ReferenceTargets]:
+    """CLPSO: every dimension follows the personal best of its exemplar."""
+
+    def choose_targets(swarm: ReferenceSwarm) -> ReferenceTargets:
+        """Targets of one iteration."""
+        exemplars = calc_reference_exemplars(parameters, swarm.values, d=d, seed=seed)
+        learned = np.take_along_axis(swarm.pbest_pos, exemplars, axis=0)
+        return ReferenceTargets(learned=learned, has_social=False)
+
+    return choose_targets
+
+
+#### ECLPSO ####
+
+
+def calc_ranks(pbest_values: np.ndarray) -> list[int]:
+    """Rank of every particle, 1 is the best. Ties go to the lower index."""
+    order: list[int] = sorted(
+        range(len(pbest_values)), key=lambda jj: (pbest_values[jj], jj)
+    )
+    ranks: list[int] = [0] * len(order)
+    for place, jj in enumerate(order):
+        ranks[jj] = place + 1
+    return ranks
+
+
+def calc_ranked_probability(
+    parameters: dict[str, float], rank: int, *, n: int, d: int, n_exploited: int
+) -> float:
+    """Learning probability of the particle with this rank.
+
+    ``n_exploited`` is the number of dimensions that have ever been exploited.
+    """
+    start, end = parameters["pc_max_start"], parameters["pc_max_end"]
+    progress: float = math.log(n_exploited + 1) / math.log(d + 1)
+    highest: float = start + (end - start) * progress
+    rise = (math.exp(10.0 * (rank - 1) / (n - 1)) - 1.0) / (math.exp(10.0) - 1.0)
+    return parameters["pc_min"] + (highest - parameters["pc_min"]) * rise
+
+
+def build_enhanced_rule(
+    parameters: dict[str, float], *, d: int, seed: int, width: float
+) -> Callable[[ReferenceSwarm], ReferenceTargets]:
+    """ECLPSO. ``width`` is the width of the search range, for exploit_bound."""
+    was_exploited: list[np.ndarray] = [np.zeros(d, dtype=bool)]
+    n_exploited_before: list[int] = [0]
+    # Personal bests and ranks at the start of every iteration.
+    history: dict[int, tuple[np.ndarray, list[int]]] = {}
+
+    def choose_targets(swarm: ReferenceSwarm) -> ReferenceTargets:
+        """Targets of one iteration."""
+        n: int = len(swarm.pbest_val)
+        lowest: np.ndarray = np.min(swarm.pbest_pos, axis=0)
+        highest: np.ndarray = np.max(swarm.pbest_pos, axis=0)
+        interval: np.ndarray = highest - lowest
+        is_exploited: np.ndarray = (interval <= parameters["exploit_ratio"]) & (
+            interval * width <= parameters["exploit_bound"]
+        )
+        # Without a personal best for every particle, nothing is known.
+        if np.any(np.isinf(swarm.pbest_val) & (swarm.pbest_val > 0)):
+            is_exploited = np.zeros(d, dtype=bool)
+        was_exploited.append(was_exploited[-1] | is_exploited)
+        n_exploited_before.append(int(np.count_nonzero(was_exploited[-1])))
+
+        exemplars: list[list[int]] = []
+        for jj in range(n):
+            # The probability of the moment when the particle last chose.
+            chosen_in: int = find_last_choice(
+                swarm.values, jj, parameters["refreshing_gap"]
+            )
+            if chosen_in not in history:
+                bests: np.ndarray = calc_pbest_values(swarm.values[:chosen_in])
+                history[chosen_in] = (bests, calc_ranks(bests))
+            bests, ranks = history[chosen_in]
+            probability: float = (
+                calc_ranked_probability(
+                    parameters,
+                    ranks[jj],
+                    n=n,
+                    d=d,
+                    n_exploited=n_exploited_before[chosen_in],
+                )
+                if parameters["ranked_probabilities"]
+                else calc_learning_probability(parameters, n)[jj]
+            )
+            exemplars.append(
+                choose_reference_exemplars(
+                    jj, chosen_in, bests, probability, d=d, seed=seed
+                )
+            )
+        learned = np.take_along_axis(swarm.pbest_pos, np.array(exemplars), axis=0)
+        if not parameters["perturbation"]:
+            return ReferenceTargets(learned=learned, has_social=False)
+
+        center: np.ndarray = (lowest + highest) / 2.0
+        for jj, kk in zip(*np.nonzero(np.broadcast_to(is_exploited, (n, d)))):
+            uniform: float = swarm.r2[jj, kk]
+            deviation: float = NormalDist().inv_cdf(uniform) if uniform > 0 else -10.0
+            deviation = min(max(deviation, -10.0), 10.0)
+            eta: float = 1.0 + parameters["perturbation_std"] * deviation
+            learned[jj, kk] = learned[jj, kk] + eta * (center[kk] - learned[jj, kk])
+        weight = np.where(is_exploited, parameters["perturbation_inertia"], np.nan)
+        return ReferenceTargets(learned=learned, has_social=False, weight=weight)
+
+    return choose_targets
+
+
+#### DLS ####
+
+
+def build_dimensional_exemplar(
+    evaluate_one: Callable[[np.ndarray], float],
+    pbest_pos: np.ndarray,
+    pbest_val: float,
+    gbest_pos: np.ndarray,
+) -> tuple[np.ndarray, float]:
+    """One particle learns from the global best, one dimension after the other.
+
+    Returns
+    -------
+    exemplar : np.ndarray
+        The best point found, shape (d,).
+    value : float
+        Its value.
+    """
+    exemplar: np.ndarray = pbest_pos.copy()
+    value: float = pbest_val
+    for kk in range(len(exemplar)):
+        if exemplar[kk] == gbest_pos[kk]:
+            continue
+        trial: np.ndarray = exemplar.copy()
+        trial[kk] = gbest_pos[kk]
+        trial_value: float = evaluate_one(trial)
+        if trial_value < value:
+            exemplar, value = trial, trial_value
+    return exemplar, value
+
+
+def build_dimensional_rule(
+    evaluate_one: Callable[[np.ndarray], float],
+) -> Callable[[ReferenceSwarm], ReferenceTargets]:
+    """DLS. ``evaluate_one`` is the objective of one point in the unit box."""
+    exemplars: dict[int, np.ndarray] = {}
+
+    def choose_targets(swarm: ReferenceSwarm) -> ReferenceTargets:
+        """Targets of one iteration, after the learn step."""
+        best_pos, best_val = None, np.inf
+        last_values: np.ndarray = swarm.values[-1]
+        bests_before: np.ndarray = calc_pbest_values(swarm.values[:-1])
+        for jj in range(len(swarm.pbest_val)):
+            exemplars.setdefault(jj, swarm.pbest_pos[jj])
+            if not last_values[jj] < bests_before[jj]:
+                continue
+            exemplars[jj], value = build_dimensional_exemplar(
+                evaluate_one,
+                swarm.pbest_pos[jj],
+                swarm.pbest_val[jj],
+                swarm.gbest_pos,
+            )
+            if value < best_val:
+                best_pos, best_val = exemplars[jj], value
+        learned = np.array([exemplars[jj] for jj in range(len(swarm.pbest_val))])
+        return ReferenceTargets(
+            learned=learned, has_social=True, trial_pos=best_pos, trial_val=best_val
+        )
+
+    return choose_targets
