@@ -76,7 +76,7 @@ namespace pso_detail {
 void add_iteration(
     PSODiagnostics& total,
     const IterationTimes& times,
-    size_t nparticles
+    size_t evaluations
 ){
     total.swarm_s += times.swarm_s;
     total.evaluate_s += times.evaluate_s;
@@ -84,7 +84,7 @@ void add_iteration(
     total.update_s += times.update_s;
     total.best_s += times.best_s;
     total.output_s += times.output_s;
-    total.evaluations += static_cast<long long>(nparticles);
+    total.evaluations += static_cast<long long>(evaluations);
 }
 
 

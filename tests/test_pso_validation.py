@@ -30,6 +30,8 @@ from tolerances import ROUNDING_ATOL
 from validation_targets import (
     COMPREHENSIVE_ITERATIONS,
     COMPREHENSIVE_SOLVED_CASES,
+    DIMENSIONAL_SOLVED_CASES,
+    ENHANCED_SOLVED_CASES,
     VALIDATION_TARGETS,
     EAlgorithm,
     HardCase,
@@ -134,6 +136,54 @@ def test_comprehensive_learning_solves_problems_with_many_minima(
             case.problem, case.d, COMPREHENSIVE_ITERATIONS, inertia=inertia
         )
         assert np.median(errors) < 1e-3 * np.median(standard)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ENHANCED_SOLVED_CASES,
+    ids=[f"{case.problem}-d{case.d}" for case in ENHANCED_SOLVED_CASES],
+)
+def test_enhanced_comprehensive_learning_is_more_precise(case: SolvedCase) -> None:
+    """ECLPSO solves the problems of CLPSO with a smaller error, at the same
+    budget and inertia weight."""
+    errors, comprehensive = (
+        calc_errors(
+            case.problem,
+            case.d,
+            COMPREHENSIVE_ITERATIONS,
+            inertia=gfo.InertiaSettings("linear"),
+            learning=gfo.LearningSettings(method),
+        )
+        for method in ("enhanced_comprehensive", "comprehensive")
+    )
+
+    assert np.all(errors >= -ROUNDING_ATOL), "below the known minimum"
+    assert np.count_nonzero(errors < case.tolerance) >= case.min_solved
+    assert np.median(errors) < 1e-2 * np.median(comprehensive)
+
+
+@pytest.mark.parametrize(
+    "case",
+    DIMENSIONAL_SOLVED_CASES,
+    ids=[f"{case.problem}-d{case.d}" for case in DIMENSIONAL_SOLVED_CASES],
+)
+def test_dimensional_learning_solves_simple_problems(case: SolvedCase) -> None:
+    """DLS solves what the standard PSO solves as well."""
+    errors = calc_errors(
+        case.problem, case.d, learning=gfo.LearningSettings("dimensional")
+    )
+
+    assert np.all(errors >= -ROUNDING_ATOL), "below the known minimum"
+    assert np.count_nonzero(errors < case.tolerance) >= case.min_solved
+
+
+def test_shared_trials_solve_separable_problems_with_many_minima() -> None:
+    """DLS improves one dimension at a time and shares good trials, which finds
+    the minimum of Rastrigin. The standard PSO gets stuck there."""
+    learning = gfo.LearningSettings("dimensional")
+
+    assert np.median(calc_errors("Rastrigin", 10, learning=learning)) < 1e-6
+    assert np.median(calc_errors("Rastrigin", 10)) > 1.0
 
 
 def calc_random_search_errors(name: str, d: int) -> np.ndarray:

@@ -25,7 +25,7 @@ Contents:
 - ``gfo.pso``: the particle swarm optimizer.
 - ``gfo.InertiaSettings``: methods that vary the inertia weight during a run.
 - ``gfo.LearningSettings``: which best positions attract the particles
-  (standard PSO or CLPSO).
+  (standard PSO, CLPSO, ECLPSO or DLS).
 - ``gfo.ParallelSettings``: number of processes and threads of a run.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
 - ``gfo.cpp_problems``: the same problems in C++. Pass the problem itself to
