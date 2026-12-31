@@ -1,7 +1,8 @@
 /**
  * @file ackley.hpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Ackley example problem. Non-convex, many shallow local minima around one narrow global basin.
+ * @brief Ackley example problem. Non-convex, many shallow local minima around one narrow global
+ * basin.
  *
  * f(x) = -a exp(-b sqrt(sum z_k^2 / d)) - exp(sum cos(c z_k) / d) + a + e,   z = x - shift
  * Domain: [-32.768, 32.768]^d. Minimum f = 0 at x_k = shift.
@@ -31,8 +32,14 @@ namespace problems {
  * @param c Frequency of the ripples.
  * @return double
  */
-inline double ackley(const double* x, size_t d, double shift = 2.0, double a = 20.0, double b = 0.2,
-                     double c = 2.0 * std::numbers::pi){
+inline double ackley(
+    const double* x,
+    size_t d,
+    double shift = 2.0,
+    double a = 20.0,
+    double b = 0.2,
+    double c = 2.0 * std::numbers::pi
+){
     double sum1 {0.0};
     double sum2 {0.0};
     for(size_t k = 0; k < d; k++){
@@ -45,20 +52,27 @@ inline double ackley(const double* x, size_t d, double shift = 2.0, double a = 2
 }
 
 /**
- * @brief Ackley problem: parameters, default domain and known optimum. Callable as double(const double*, size_t).
+ * @brief Ackley problem: parameters, default domain and known optimum. Callable as
+ * double(const double*, size_t).
  */
 struct Ackley {
     static constexpr const char* name {"Ackley"};
-    double shift {2.0};                     //Location of the minimum in every dimension.
-    double a {20.0};                        //Depth of the outer envelope.
-    double b {0.2};                         //Width of the outer envelope.
-    double c {2.0 * std::numbers::pi};      //Frequency of the ripples.
-    double lo {-32.768};                    //Default lower bound (every dimension).
-    double hi {32.768};                     //Default upper bound (every dimension).
+    double shift {2.0};                 //Location of the minimum in every dimension.
+    double a {20.0};                    //Depth of the outer envelope.
+    double b {0.2};                     //Width of the outer envelope.
+    double c {2.0 * std::numbers::pi};  //Frequency of the ripples.
+    double lo {-32.768};                //Default lower bound (every dimension).
+    double hi {32.768};                 //Default upper bound (every dimension).
 
-    double operator()(const double* x, size_t d) const { return ackley(x, d, shift, a, b, c); }
-    double x_opt() const { return shift; }
-    double f_opt() const { return 0.0; }
+    double operator()(const double* x, size_t d) const {
+        return ackley(x, d, shift, a, b, c);
+    }
+    double x_opt() const {
+        return shift;
+    }
+    double f_opt() const {
+        return 0.0;
+    }
 };
 
 } //namespace problems

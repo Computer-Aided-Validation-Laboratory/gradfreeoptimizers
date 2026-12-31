@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gfo.post.constants import (
+from gfo.constants.post_constants import (
     DOMAIN_COLUMNS,
     DOMAIN_FILENAME,
     HISTORY_FILENAME,
@@ -43,7 +43,7 @@ class OptimizerHistory:
     hi: np.ndarray
 
     def calc_dimension(self) -> int:
-        """Number of optimized parameters, d."""
+        """Calculate the number of optimized parameters, d."""
         return int(self.positions.shape[2])
 
     def calc_best_so_far(self) -> np.ndarray:

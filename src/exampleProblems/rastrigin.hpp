@@ -1,7 +1,8 @@
 /**
  * @file rastrigin.hpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Rastrigin example problem. Non-convex, highly multimodal with a regular grid of local minima.
+ * @brief Rastrigin example problem. Non-convex, highly multimodal with a regular grid of local
+ * minima.
  *
  * f(x) = A d + sum_k (z_k^2 - A cos(2 pi z_k)),   z = x - shift
  * Domain: [-5.12, 5.12]^d. Minimum f = 0 at x_k = shift.
@@ -29,7 +30,12 @@ namespace problems {
  * @param amplitude Height of the local minima ripples (A).
  * @return double
  */
-inline double rastrigin(const double* x, size_t d, double shift = 2.0, double amplitude = 10.0){
+inline double rastrigin(
+    const double* x,
+    size_t d,
+    double shift = 2.0,
+    double amplitude = 10.0
+){
     double sum {0.0};
     for(size_t k = 0; k < d; k++){
         double z {x[k] - shift};
@@ -39,18 +45,25 @@ inline double rastrigin(const double* x, size_t d, double shift = 2.0, double am
 }
 
 /**
- * @brief Rastrigin problem: parameters, default domain and known optimum. Callable as double(const double*, size_t).
+ * @brief Rastrigin problem: parameters, default domain and known optimum. Callable as
+ * double(const double*, size_t).
  */
 struct Rastrigin {
     static constexpr const char* name {"Rastrigin"};
-    double shift {2.0};         //Location of the minimum in every dimension.
-    double amplitude {10.0};    //Height of the ripples (A).
-    double lo {-5.12};          //Default lower bound (every dimension).
-    double hi {5.12};           //Default upper bound (every dimension).
+    double shift {2.0};       //Location of the minimum in every dimension.
+    double amplitude {10.0};  //Height of the ripples (A).
+    double lo {-5.12};        //Default lower bound (every dimension).
+    double hi {5.12};         //Default upper bound (every dimension).
 
-    double operator()(const double* x, size_t d) const { return rastrigin(x, d, shift, amplitude); }
-    double x_opt() const { return shift; }
-    double f_opt() const { return 0.0; }
+    double operator()(const double* x, size_t d) const {
+        return rastrigin(x, d, shift, amplitude);
+    }
+    double x_opt() const {
+        return shift;
+    }
+    double f_opt() const {
+        return 0.0;
+    }
 };
 
 } //namespace problems

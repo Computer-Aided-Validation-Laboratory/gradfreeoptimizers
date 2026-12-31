@@ -1,7 +1,8 @@
 /**
  * @file rosenbrock.hpp
  * @author Lavya D. Ghanwat (Pizzaman2629)
- * @brief Rosenbrock example problem. Non-convex, narrow curved valley, hard to converge along the valley floor.
+ * @brief Rosenbrock example problem. Non-convex, narrow curved valley, hard to converge along the
+ * valley floor.
  *
  * f(x) = sum_{k=0}^{d-2} b (z_{k+1} - z_k^2)^2 + (a - z_k)^2,   z = x - shift
  * Domain: [-5, 10]^d. Minimum f = 0 at x_k = shift + a.
@@ -28,7 +29,13 @@ namespace problems {
  * @param b Valley steepness.
  * @return double
  */
-inline double rosenbrock(const double* x, size_t d, double shift = 2.0, double a = 1.0, double b = 100.0){
+inline double rosenbrock(
+    const double* x,
+    size_t d,
+    double shift = 2.0,
+    double a = 1.0,
+    double b = 100.0
+){
     double sum {0.0};
     for(size_t k = 0; k + 1 < d; k++){
         double z1 {x[k] - shift};
@@ -41,19 +48,26 @@ inline double rosenbrock(const double* x, size_t d, double shift = 2.0, double a
 }
 
 /**
- * @brief Rosenbrock problem: parameters, default domain and known optimum. Callable as double(const double*, size_t).
+ * @brief Rosenbrock problem: parameters, default domain and known optimum. Callable as
+ * double(const double*, size_t).
  */
 struct Rosenbrock {
     static constexpr const char* name {"Rosenbrock"};
-    double shift {2.0};     //Shift applied to every coordinate.
-    double a {1.0};         //Valley floor location.
-    double b {100.0};       //Valley steepness.
-    double lo {-5.0};       //Default lower bound (every dimension).
-    double hi {10.0};       //Default upper bound (every dimension).
+    double shift {2.0};  //Shift applied to every coordinate.
+    double a {1.0};      //Valley floor location.
+    double b {100.0};    //Valley steepness.
+    double lo {-5.0};    //Default lower bound (every dimension).
+    double hi {10.0};    //Default upper bound (every dimension).
 
-    double operator()(const double* x, size_t d) const { return rosenbrock(x, d, shift, a, b); }
-    double x_opt() const { return shift + a; }
-    double f_opt() const { return 0.0; }
+    double operator()(const double* x, size_t d) const {
+        return rosenbrock(x, d, shift, a, b);
+    }
+    double x_opt() const {
+        return shift + a;
+    }
+    double f_opt() const {
+        return 0.0;
+    }
 };
 
 } //namespace problems

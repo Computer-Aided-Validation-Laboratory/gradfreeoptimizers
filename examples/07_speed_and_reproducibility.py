@@ -1,6 +1,6 @@
 """
-Evaluation modes, backends and reproducibility
-==============================================
+Evaluation modes, parallel runs and reproducibility
+====================================================
 
 The same run, computed five different ways, gives bit-identical results; only
 the time changes.
@@ -9,8 +9,8 @@ You will learn:
 
 - the three ways an objective can be evaluated: fully in C++, as one Python
   call per iteration (vectorized), or one Python call per particle;
-- the two backends, ``EBackend.SERIAL`` and ``EBackend.CPU_PARALLEL``, and that
-  the thread count never changes a result;
+- running in parallel with ``gfo.ParallelSettings``, and that the number of
+  cores never changes a result;
 - how to read the timings in ``result.diagnostics``, and what
   ``diagnostics=True`` prints.
 
@@ -49,22 +49,18 @@ def evaluate_point(point: np.ndarray) -> float:
     return float(problem.evaluate(point[np.newaxis, :])[0])
 
 
+# Runs are serial unless they get ``parallel=``. Configure the parallel part
+# first: every physical core, or two of them.
+all_cores = gfo.ParallelSettings()
+two_cores = gfo.ParallelSettings(threads_per_worker=2)
+
 runs: dict[str, gfo.PSOResult] = {
     "C++, serial": gfo.pso(problem, problem.lo, problem.hi, **SETTINGS),
     "C++, parallel (all cores)": gfo.pso(
-        problem,
-        problem.lo,
-        problem.hi,
-        backend=gfo.EBackend.CPU_PARALLEL,
-        **SETTINGS,
+        problem, problem.lo, problem.hi, parallel=all_cores, **SETTINGS
     ),
-    "C++, parallel (2 threads)": gfo.pso(
-        problem,
-        problem.lo,
-        problem.hi,
-        backend=gfo.EBackend.CPU_PARALLEL,
-        threads=2,
-        **SETTINGS,
+    "C++, parallel (2 cores)": gfo.pso(
+        problem, problem.lo, problem.hi, parallel=two_cores, **SETTINGS
     ),
     "Python, vectorized": gfo.pso(
         problem.evaluate, problem.lo, problem.hi, **SETTINGS
@@ -87,9 +83,9 @@ for name, result in runs.items():
 # moves which particle, or in what order. See ``src/pso/README.md``.
 #
 # Which one is fastest depends on the objective. The particle update is cheap,
-# so for a cheap objective like this one the serial backend usually wins:
-# starting threads costs more than it saves. ``CPU_PARALLEL`` pays off when
-# every evaluation is expensive. Calling Python once per particle is always
+# so for a cheap objective like this one a serial run usually wins: starting
+# threads costs more than it saves. Running in parallel pays off when every
+# evaluation is expensive, or the swarm is large. Calling Python once per particle is always
 # the slowest; write vectorized objectives when you can.
 
 # %%

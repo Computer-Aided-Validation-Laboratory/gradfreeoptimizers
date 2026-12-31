@@ -8,8 +8,7 @@ and pso_detail::first_draw. These tests check, from the bottom up:
 2. The engine's stream is exactly wyrand, at any position, and its doubles
    are uniform on [0, 1).
 3. A whole run is recreated bit for bit by reference_engine.py, a pure-Python
-   version of the engine, from the seed alone. This replaces the retired
-   ground truth (tests/gold/archive/).
+   version of the engine, from the seed alone.
 4. A particle's random numbers do not depend on the swarm size, and a run
    does not depend on earlier runs, the process or the thread count.
 """
@@ -23,7 +22,8 @@ import numpy as np
 import pytest
 
 import gfo
-from gfo import _pso, optimizer
+from gfo import _pso
+from gfo.constants import pso_defaults
 from pso_testing import (
     KS_CRITICAL_FACTOR,
     UNIT_HI,
@@ -65,11 +65,11 @@ SEED_42_FIRST_BITS = [
 SPLITMIX64_INPUT = 0x9E3779B97F4A7C15
 SPLITMIX64_FIRST_OUTPUT = 0xE220A8397B1DCDAF
 DEFAULT_SETTINGS = {
-    "inertia": optimizer.DEFAULT_INERTIA,
-    "acceleration1": optimizer.DEFAULT_ACCELERATION,
-    "acceleration2": optimizer.DEFAULT_ACCELERATION,
-    "max_velocity_rate": optimizer.DEFAULT_MAX_VELOCITY_RATE,
-    "initial_velocity_rate": optimizer.DEFAULT_INITIAL_VELOCITY_RATE,
+    "inertia": pso_defaults.DEFAULT_INERTIA,
+    "acceleration1": pso_defaults.DEFAULT_ACCELERATION,
+    "acceleration2": pso_defaults.DEFAULT_ACCELERATION,
+    "max_velocity_rate": pso_defaults.DEFAULT_MAX_VELOCITY_RATE,
+    "initial_velocity_rate": pso_defaults.DEFAULT_INITIAL_VELOCITY_RATE,
 }
 
 
@@ -337,14 +337,15 @@ def test_particles_do_not_depend_on_the_swarm_size() -> None:
 
 
 def record_hash(seed: int) -> str:
-    """Trajectory hash of a short unit-box run on the CPU parallel backend."""
+    """Trajectory hash of a short unit-box run on 4 threads of this process."""
+    parallel_settings = gfo.ParallelSettings(workers=1, threads_per_worker=4)
     recorder, _ = record_unit_run(
         evaluate_unit_rastrigin,
         3,
         n_particles=12,
         iterations=40,
         seed=seed,
-        backend=gfo.EBackend.CPU_PARALLEL,
+        parallel=parallel_settings,
     )
     return calc_trajectory_hash(recorder.stack_points(), recorder.stack_values())
 

@@ -23,10 +23,15 @@ namespace problems {
  *
  * @param x Position (d consecutive doubles, physical coordinates).
  * @param d Dimension.
- * @param shift Location of the minimum in every dimension. Shifted off the centre because swarms are biased towards it.
+ * @param shift Location of the minimum in every dimension. Shifted off the centre because swarms
+ * are biased towards it.
  * @return double
  */
-inline double sphere(const double* x, size_t d, double shift = 2.0){
+inline double sphere(
+    const double* x,
+    size_t d,
+    double shift = 2.0
+){
     double sum {0.0};
     for(size_t k = 0; k < d; k++){
         double z {x[k] - shift};
@@ -36,17 +41,24 @@ inline double sphere(const double* x, size_t d, double shift = 2.0){
 }
 
 /**
- * @brief Sphere problem: parameters, default domain and known optimum. Callable as double(const double*, size_t).
+ * @brief Sphere problem: parameters, default domain and known optimum. Callable as
+ * double(const double*, size_t).
  */
 struct Sphere {
     static constexpr const char* name {"Sphere"};
-    double shift {2.0};     //Location of the minimum in every dimension.
-    double lo {-5.12};      //Default lower bound (every dimension).
-    double hi {5.12};       //Default upper bound (every dimension).
+    double shift {2.0};  //Location of the minimum in every dimension.
+    double lo {-5.12};   //Default lower bound (every dimension).
+    double hi {5.12};    //Default upper bound (every dimension).
 
-    double operator()(const double* x, size_t d) const { return sphere(x, d, shift); }
-    double x_opt() const { return shift; }      //Optimum coordinate (every dimension).
-    double f_opt() const { return 0.0; }        //Optimum value.
+    double operator()(const double* x, size_t d) const {
+        return sphere(x, d, shift);
+    }
+    double x_opt() const {
+        return shift;
+    }  //Optimum coordinate (every dimension).
+    double f_opt() const {
+        return 0.0;
+    }  //Optimum value.
 };
 
 } //namespace problems

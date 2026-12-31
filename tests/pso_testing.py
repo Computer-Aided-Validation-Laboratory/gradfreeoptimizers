@@ -11,6 +11,7 @@ positions, ``lo + u * (hi - lo) == u``.
 """
 
 import hashlib
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -122,12 +123,16 @@ class SwarmSteps:
         Personal best minus position before the update.
     social : np.ndarray
         Global best minus position before the update.
+    iteration, particle : np.ndarray
+        Where the step belongs, to look up weights that change.
     """
 
     velocity: np.ndarray
     previous_velocity: np.ndarray
     cognitive: np.ndarray
     social: np.ndarray
+    iteration: np.ndarray
+    particle: np.ndarray
 
 
 def evaluate_unit_rastrigin(points: np.ndarray) -> np.ndarray:
@@ -247,11 +252,14 @@ def calc_swarm_steps(
     after: np.ndarray = velocity[1:]
     before: np.ndarray = velocity[:-1]
     checkable: np.ndarray = np.isfinite(after) & np.isfinite(before)
+    step, particle, _ = np.nonzero(checkable)
     return SwarmSteps(
         velocity=after[checkable],
         previous_velocity=before[checkable],
         cognitive=cognitive[checkable],
         social=social[checkable],
+        iteration=step + 1,
+        particle=particle,
     )
 
 
@@ -259,7 +267,7 @@ def calc_swarm_steps(
 def find_velocity_violations(
     steps: SwarmSteps,
     *,
-    inertia: float,
+    inertia: float | np.ndarray,
     acceleration1: float,
     acceleration2: float,
     max_velocity_rate: float,
@@ -269,7 +277,7 @@ def find_velocity_violations(
     The update is ``v = clamp(w v_prev + c1 r1 cognitive + c2 r2 social,
     -vmax, vmax)``. An unclamped step must lie in the interval spanned by r1
     and r2, a clamped one must have an unclamped value that can reach the
-    clamp.
+    clamp. ``inertia`` is one weight, or the weight of every step, shape (m,).
 
     Returns
     -------
@@ -307,3 +315,42 @@ def calc_ks_uniform(samples: np.ndarray) -> float:
     above: np.ndarray = np.arange(1, count + 1) / count - ordered
     below: np.ndarray = ordered - np.arange(count) / count
     return float(max(above.max(), below.max()))
+
+
+#### RUNS ON SEVERAL CORES ####
+
+
+def evaluate_many_uneven(points: np.ndarray) -> np.ndarray:
+    """Some groups are slow, so workers get out of step."""
+    if points[0, 0] > 0.5:
+        time.sleep(0.0005)
+    return np.sum(points * points - 5.0 * np.cos(6.0 * points), axis=1)
+
+
+def evaluate_many_with_ties(points: np.ndarray) -> np.ndarray:
+    """Few distinct values, some negative: ranks need the tie rule."""
+    return np.sum(np.round(np.abs(points)), axis=1) - 4.0
+
+
+def evaluate_one(x: np.ndarray) -> float:
+    """An objective that takes one point."""
+    return float(np.sum(x * x - 5.0 * np.cos(6.0 * x)))
+
+
+PARALLEL_LAYOUTS = {
+    "threads": gfo.ParallelSettings(workers=1, threads_per_worker=3),
+    "workers_2": gfo.ParallelSettings(workers=2),
+    "workers_7": gfo.ParallelSettings(workers=7),
+    "nested": gfo.ParallelSettings(workers=2, threads_per_worker=2),
+}
+
+
+def assert_same_result(result: gfo.PSOResult, expected: gfo.PSOResult) -> None:
+    """Loss history, best point and weights are bit for bit the same."""
+    np.testing.assert_array_equal(result.loss_history, expected.loss_history)
+    np.testing.assert_array_equal(result.best_pos, expected.best_pos)
+    assert result.best_val == expected.best_val
+    if expected.inertia_history is None:
+        assert result.inertia_history is None
+    else:
+        np.testing.assert_array_equal(result.inertia_history, expected.inertia_history)

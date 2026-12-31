@@ -99,6 +99,60 @@ def calc_position(d: int, block: int, particle: int, dim: int, slot: int) -> int
 
 
 @dataclass(slots=True)
+class ReferenceSwarm:
+    """What a learning method can see before the particles move.
+
+    Attributes
+    ----------
+    iteration : int
+        The iteration that starts now, 1 or later.
+    values : np.ndarray
+        Values of all iterations before it, shape (iteration, n).
+    pbest_pos, pbest_val : np.ndarray
+        Personal bests, unit box coordinates, shapes (n, d) and (n,).
+    gbest_pos : np.ndarray
+        Global best position, unit box coordinates, shape (d,).
+    gbest_val : float
+        Its value.
+    r2 : np.ndarray
+        The second random numbers of this iteration, shape (n, d).
+    """
+
+    iteration: int
+    values: np.ndarray
+    pbest_pos: np.ndarray
+    pbest_val: np.ndarray
+    gbest_pos: np.ndarray
+    gbest_val: float
+    r2: np.ndarray
+
+
+@dataclass(slots=True)
+class ReferenceTargets:
+    """What a learning method decides before the particles move.
+
+    Attributes
+    ----------
+    learned : np.ndarray
+        Target of the cognitive influence, shape (n, d).
+    has_social : bool
+        Whether the global best attracts the particles too.
+    weight : np.ndarray or None
+        Inertia weight per dimension, NaN where the run's own weight applies,
+        shape (d,). None: the run's own weight everywhere.
+    trial_pos, trial_val : np.ndarray, float
+        Best point that the method evaluated itself, unit box coordinates. The
+        value is inf if there is none.
+    """
+
+    learned: np.ndarray
+    has_social: bool
+    weight: np.ndarray | None = None
+    trial_pos: np.ndarray | None = None
+    trial_val: float = np.inf
+
+
+@dataclass(slots=True)
 class ReferenceRun:
     """Everything a reference run produced.
 
@@ -113,7 +167,7 @@ class ReferenceRun:
     best_val : float
         Best value.
     loss_history : np.ndarray
-        Global best value after every iteration, shape (iterations,).
+        Best value found after every iteration, shape (iterations,).
     """
 
     points: np.ndarray
@@ -132,11 +186,13 @@ def run_reference_pso(
     n_particles: int,
     iterations: int,
     seed: int,
-    inertia: float,
+    inertia: float | Callable[[int, np.ndarray], np.ndarray],
     acceleration1: float,
     acceleration2: float,
     max_velocity_rate: float,
     initial_velocity_rate: float,
+    learning: Callable[[ReferenceSwarm], ReferenceTargets] | None = None,
+    share_trials: bool = False,
 ) -> ReferenceRun:
     """Run the PSO in pure Python, recreating the engine's run from its seed.
 
@@ -146,7 +202,17 @@ def run_reference_pso(
         Vectorized objective, points of shape (n, d) -> (n,) values.
     lo, hi : float or list of float
         Bounds, a scalar or one per dimension.
-    d, n_particles, iterations, seed, inertia, acceleration1, acceleration2,
+    inertia : float or callable
+        A constant weight, or a function that is called with the iteration and
+        the values of all iterations before it, shape (iteration, n), and
+        returns the weight of every particle, shape (n,).
+    learning : callable, optional
+        None is the standard PSO. Otherwise a function that is called before
+        every move but the first and returns the targets of the particles.
+    share_trials : bool
+        Whether the best point evaluated by ``learning`` itself can become the
+        global best, at the end of the iteration.
+    d, n_particles, iterations, seed, acceleration1, acceleration2,
     max_velocity_rate, initial_velocity_rate
         The gfo.pso settings of the same names.
 
@@ -165,7 +231,7 @@ def run_reference_pso(
     units: np.ndarray = np.array([to_unit(bits) for bits in generate_bits(seed, count)])
 
     def read_block(block: int) -> np.ndarray:
-        # One block of the stream: shape (n, d, 2), last axis = slot.
+        """Read one block of the stream: shape (n, d, 2), last axis = slot."""
         cells: list[np.ndarray] = []
         for jj in range(n):
             start: int = calc_position(d, block, jj, 0, 0)
@@ -183,6 +249,8 @@ def run_reference_pso(
     pbest_val: np.ndarray = np.full(n, np.inf)
     gbest_pos: np.ndarray = np.zeros(d)
     gbest_val: float = np.inf
+    trial_pos: np.ndarray = np.zeros(d)
+    trial_val: float = np.inf
 
     points: np.ndarray = np.empty((iterations, n, d))
     values: np.ndarray = np.empty((iterations, n))
@@ -191,16 +259,36 @@ def run_reference_pso(
         draws: np.ndarray = read_block(ii + 1)
         r1: np.ndarray = draws[:, :, 0]
         r2: np.ndarray = draws[:, :, 1]
-        cognitive: np.ndarray = pbest_pos - pos
+        targets = ReferenceTargets(learned=pbest_pos, has_social=True)
+        if learning is not None and ii != 0:
+            targets = learning(
+                ReferenceSwarm(
+                    iteration=ii,
+                    values=values[:ii],
+                    pbest_pos=pbest_pos,
+                    pbest_val=pbest_val,
+                    gbest_pos=gbest_pos,
+                    gbest_val=gbest_val,
+                    r2=r2,
+                )
+            )
+        if targets.trial_val < trial_val:
+            trial_pos, trial_val = targets.trial_pos, targets.trial_val
+        cognitive: np.ndarray = targets.learned - pos
         social: np.ndarray = gbest_pos - pos
 
         # Iteration 0 is a burn in: no velocity update, the clamp still runs.
         if ii != 0:
-            vel = (
-                inertia * vel
-                + acceleration1 * r1 * cognitive
-                + acceleration2 * r2 * social
+            weight: float | np.ndarray = (
+                inertia(ii, values[:ii])[:, np.newaxis]
+                if callable(inertia)
+                else inertia
             )
+            if targets.weight is not None:
+                weight = np.where(np.isnan(targets.weight), weight, targets.weight)
+            vel = weight * vel + acceleration1 * r1 * cognitive
+            if targets.has_social:
+                vel = vel + acceleration2 * r2 * social
         vel = np.clip(vel, -max_velocity_rate, max_velocity_rate)
         pos = pos + vel
 
@@ -213,6 +301,8 @@ def run_reference_pso(
         physical: np.ndarray = lo_array + pos * width
         batch_values: np.ndarray = np.asarray(objective(physical.copy()), dtype=float)
 
+        # The bests are updated after every particle has moved, so within an
+        # iteration all of them see the same ones.
         # Bests only move on a strict improvement, the global best scans the
         # particles in order.
         improved: np.ndarray = batch_values < pbest_val
@@ -222,15 +312,19 @@ def run_reference_pso(
             if pbest_val[jj] < gbest_val:
                 gbest_val = float(pbest_val[jj])
                 gbest_pos = pbest_pos[jj].copy()
+        if share_trials and trial_val < gbest_val:
+            gbest_pos, gbest_val = trial_pos, trial_val
 
         points[ii] = physical
         values[ii] = batch_values
-        loss_history[ii] = gbest_val
+        loss_history[ii] = min(gbest_val, trial_val)
 
+    is_trial_best: bool = trial_val < gbest_val
+    best_pos: np.ndarray = trial_pos if is_trial_best else gbest_pos
     return ReferenceRun(
         points=points,
         values=values,
-        best_pos=lo_array + gbest_pos * width,
-        best_val=gbest_val,
+        best_pos=lo_array + best_pos * width,
+        best_val=min(gbest_val, trial_val),
         loss_history=loss_history,
     )
