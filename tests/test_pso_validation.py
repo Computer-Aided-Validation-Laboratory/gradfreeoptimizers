@@ -30,6 +30,8 @@ from tolerances import ROUNDING_ATOL
 from validation_targets import (
     COMPREHENSIVE_ITERATIONS,
     COMPREHENSIVE_SOLVED_CASES,
+    COOPERATIVE_ITERATIONS,
+    COOPERATIVE_TOLERANCE,
     DIMENSIONAL_SOLVED_CASES,
     ENHANCED_SOLVED_CASES,
     VALIDATION_TARGETS,
@@ -183,6 +185,24 @@ def test_shared_trials_solve_separable_problems_with_many_minima() -> None:
     learning = gfo.LearningSettings("dimensional")
 
     assert np.median(calc_errors("Rastrigin", 10, learning=learning)) < 1e-6
+    assert np.median(calc_errors("Rastrigin", 10)) > 1.0
+
+
+@pytest.mark.parametrize("parallel_swarms", [False, True])
+@pytest.mark.parametrize("method", list(COOPERATIVE_ITERATIONS))
+def test_cooperative_swarms_solve_separable_problems(
+    method: str, parallel_swarms: bool
+) -> None:
+    """With one dimension per swarm, CPSO always finds the minimum of Rastrigin.
+    The standard PSO gets stuck with as many evaluations."""
+    multiswarm = gfo.MultiSwarmSettings(
+        method, n_swarms=10, parallel_swarms=parallel_swarms
+    )
+    iterations = COOPERATIVE_ITERATIONS[method]
+    errors = calc_errors("Rastrigin", 10, iterations, multiswarm=multiswarm)
+
+    assert np.all(errors >= -ROUNDING_ATOL), "below the known minimum"
+    assert np.max(errors) < COOPERATIVE_TOLERANCE
     assert np.median(calc_errors("Rastrigin", 10)) > 1.0
 
 

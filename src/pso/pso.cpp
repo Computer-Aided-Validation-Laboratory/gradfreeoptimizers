@@ -14,17 +14,6 @@
 
 #include "pso.hpp"
 
-GBSwarmTopology::GBSwarmTopology(
-    size_t nparticles_,
-    size_t ndims_,
-    unsigned long long seed,
-    double initial_velocity_rate,
-    double max_velocity_rate
-)
-    : GBSwarmTopology(nparticles_, ndims_, nullptr){
-    initialize(seed, initial_velocity_rate, max_velocity_rate);
-}
-
 void GBSwarmTopology::initialize(
     unsigned long long seed,
     double initial_velocity_rate,
@@ -40,7 +29,7 @@ void GBSwarmTopology::initialize(
     //velocity is drawn even if its rate is 0, so the positions do not depend on the rate.
     const std::uint64_t start {wyrand::stream_start(seed)};
     for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-        const std::uint64_t first {pso_detail::first_draw(ndims, 0, particle_idx)};
+        const std::uint64_t first {pso_detail::first_draw(numbering, 0, particle_idx)};
         for(size_t d = 0; d < ndims; ++d){
             const size_t index {particle_idx * ndims + d};
             pos[index] = wyrand::draw_unit(start, first + 2 * d);  //Uniform on [0, 1).

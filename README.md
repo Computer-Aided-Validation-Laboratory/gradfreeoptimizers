@@ -1,7 +1,7 @@
 # gradfreeoptimizers (`gfo`)
 
 [![tests](https://github.com/Computer-Aided-Validation-Laboratory/gradfreeoptimizers/actions/workflows/tests.yml/badge.svg)](https://github.com/Computer-Aided-Validation-Laboratory/gradfreeoptimizers/actions/workflows/tests.yml)
-<!-- BADGE: Read the Docs, once the docs are live. -->
+<!-- BADGE: the website, once it is live on GitHub Pages. -->
 
 **A collection of gradient-free optimizers for python.**
 
@@ -14,10 +14,10 @@ Currently, this library has one optimizer, a particle swarm optimizer (PSO) with
 ## Features (Currently only PSO)
 
 - **Compiled Backend.** The swarm update runs in C++, whether the objective is written in C++ or in Python. A Python objective is called **once per iteration with the whole swarm** (`(n, d)` → `(n,)`), so numpy vectorization pays off.
-- **Modular.** 14 ways to set the inertia weight and 4 learning methods (standard PSO, CLPSO, ECLPSO and DLS). Every one works with every other ([how to combine them](#building-your-own-pso)).
+- **Modular.** 14 ways to set the inertia weight and 4 learning methods (standard PSO, CLPSO, ECLPSO and DLS), with one swarm or several cooperating ones (CPSO-S_K and CPSO-H_K). They can be combined freely ([how to combine them](#building-your-own-pso)).
 - **Parallel.** A run can use several processes, threads, or both. The number of cores never changes the result.
 - **Properly seeded.** A run depends only on its seed and settings, making it fully reproducible. Every random number has a fixed slot in one wyrand stream ([how it works](src/pso/README.md#2-random-numbers-and-reproducibility)).
-- **Thorough Testing Workflows.** About 1,290 tests, including a pure-Python reference engine that recreates runs of every variant **bit for bit**, replay checks of every velocity step, and a statistical comparison with pymoo ([tests/](tests/README.md)).
+- **Thorough Testing Workflows.** About 1,470 tests, including a pure-Python reference engine that recreates runs of every variant **bit for bit**, replay checks of every velocity step, and a statistical comparison with pymoo ([tests/](tests/README.md)).
 - **Good Post-Processing Power.** `gfo.post` turns a saved run into figures and animations in any dimension: a swarm sliding along a 1D curve, 2D trajectories and loss contours, a swarm bouncing around a 3D box, and space-time and pair-projection views up to 12D.
 
 <img width="3987" height="1414" alt="pair_projections" src="https://github.com/user-attachments/assets/c06abb73-3766-49fc-aca0-367314c9355f" />
@@ -104,12 +104,13 @@ result = gfo.pso(cpp_problem, cpp_problem.lo, cpp_problem.hi, d=10,
 
 ## Building your own PSO
 
-The velocity update has an inertia weight and two attractions. Each part can be replaced on its own:
+The velocity update has an inertia weight and two attractions. Each part can be replaced on its own, and several swarms can share the work:
 
 | Setting | Methods | More |
 |---|---|---|
 | `inertia=gfo.InertiaSettings(...)` | `constant` (default), `linear`, `exponential_1`, `exponential_2`, `exponential_regulated`, `logarithmic`, `oscillating`, `random`, `chaotic_linear`, `chaotic_random`, `success_rate`, `global_best`, `iteration_fitness`, `rank` | [src/pso/inertia](src/pso/inertia/README.md) |
 | `learning=gfo.LearningSettings(...)` | `standard` (default), `comprehensive` (CLPSO), `enhanced_comprehensive` (ECLPSO), `dimensional` (DLS) | [src/pso/learning](src/pso/learning/README.md) |
+| `multiswarm=gfo.MultiSwarmSettings(...)` | `single` (default), `cooperative` (CPSO-S_K), `cooperative_hybrid` (CPSO-H_K) | [src/pso/multi_swarm](src/pso/multi_swarm/README.md) |
 
 ```python
 # CLPSO with a decreasing inertia weight, for problems with many local minima.
@@ -122,9 +123,9 @@ result = gfo.pso(problem.evaluate, problem.lo, problem.hi, d=10,
 result.inertia_history                    # inertia weight of every iteration
 ```
 
-- Every combination works, and settings never change each other.
+- Every combination works, and settings never change each other. The one exception is an error: several swarms with `dimensional` and `share_trials=False`.
 - Parameters you leave out get the default of the method. A parameter that the method doesn't use is an error.
-- The two linked pages have the formulas, their sources, and advice on when to use which method.
+- The three linked pages have the formulas, their sources, and advice on when to use which method.
 
 ## Example Scripts
 
@@ -157,7 +158,7 @@ _Note that most of these scripts are just kept to generate cool looking animatio
 | Objective | What runs where |
 |---|---|
 | `gfo.cpp_problems.*` | Everything is in C++, with the GIL released. |
-| Python callable, `vectorized=True` (default) | The swarm update is in C++. Python evaluates the whole swarm in **one call per iteration** (`dimensional` needs a few more for its trials). |
+| Python callable, `vectorized=True` (default) | The swarm update is in C++. Python evaluates the whole swarm in **one call per iteration** (one per swarm with several swarms, and `dimensional` needs a few more for its trials). |
 | Python callable, `vectorized=False` | Same as above, but gfo calls the function once per particle. |
 
 By default a run uses one core. This is the fastest choice unless the swarm is large or the objective is expensive. `parallel=` spreads it over several cores:
@@ -182,10 +183,11 @@ For the same seed and settings, **every row of both tables visits exactly the sa
 |---|---|---|
 | `lo`, `hi` | required | Bounds. A scalar applies to every dimension; a sequence gives one value per dimension. |
 | `d` | from the bounds | Dimension. Required when both bounds are scalars. |
-| `n_particles` | 20 | Swarm size. |
-| `iterations` | 100 | Every iteration evaluates every particle once: `n_particles × iterations` evaluations. `dimensional` evaluates extra points. |
+| `n_particles` | 20 | Swarm size. With several swarms, the size of each one. |
+| `iterations` | 100 | Every iteration evaluates every particle once: `n_particles × iterations` evaluations, for each swarm. `dimensional` evaluates extra points. |
 | `inertia` | 0.729 | Inertia weight: a number, or a `gfo.InertiaSettings` that varies it during the run. |
 | `learning` | None | What attracts a particle, a `gfo.LearningSettings`. None: its personal best and the global best. |
+| `multiswarm` | None | Several swarms that solve the problem together, a `gfo.MultiSwarmSettings`. None: one swarm. |
 | `acceleration1`, `acceleration2` | 1.49445, 1.49445 | Strength of the two attractions. Together with the inertia weight, these are the standard constriction coefficients. CLPSO and ECLPSO only use `acceleration1`. |
 | `max_velocity_rate` | 0.15 | Velocity clamp, as a fraction of the domain width. |
 | `initial_velocity_rate` | 0.02 | Initial velocities are uniform in ±rate. 0 starts the swarm at rest. |
@@ -196,18 +198,18 @@ For the same seed and settings, **every row of both tables visits exactly the sa
 | `diagnostics`, `diagnostics_interval` | False, 0 | Timing breakdown of the loop (0 means about 10 lines per run). |
 | `run_dir`, `optimizer_dir` | current folder, `"optimizer"` | Files go to `<run_dir>/<optimizer_dir>/`. |
 | `save_loss` | False | Write `loss.csv`. |
-| `save_history` | False | Write `history.csv` (every particle of every iteration, any d) and `domain.csv`. The file has `n_particles × iterations` rows, so leave it off for benchmarks and very long runs. |
+| `save_history` | False | Write `history.csv` (every particle of every iteration, any d) and `domain.csv`. The file has `n_particles × iterations` rows for each swarm, so leave it off for benchmarks and very long runs. |
 
 It returns a `gfo.PSOResult` with these fields:
 - `best_pos`, `best_val`;
 - `loss_history`;
-- `inertia_history` (NaN for iteration 0, and None if every particle has its own weight);
+- `inertia_history` (NaN for iteration 0, and None if particles or swarms have different weights);
 - `evaluations`;
 - `diagnostics` (seconds spent in setup, update, objective, bookkeeping and output).
 
 Invalid input raises before the run starts.
 
-<!-- DOCS: this table moves to the Read the Docs API reference (autodoc of gfo.pso); keep only a link here. -->
+<!-- DOCS: the website's API pages have these arguments too (from the docstring of gfo.pso). Once it is live, keep only a link here. -->
 
 ## Example problems
 
@@ -287,7 +289,7 @@ See [src/pso/README.md](src/pso/README.md#6-using-the-engine-from-c) and [exampl
 | Path | Contents |
 |---|---|
 | [`src/`](src/README.md) | The C++ engine (`pso/`), C++ example problems (`exampleProblems/`), and the Python package (`gfo/`). |
-| [`src/pso/`](src/pso/README.md) | The PSO: math, random number layout, evaluation modes, parallel runs. Its folders `inertia/` and `learning/` hold the variants. |
+| [`src/pso/`](src/pso/README.md) | The PSO: math, random number layout, evaluation modes, parallel runs. Its folders `inertia/`, `learning/` and `multi_swarm/` hold the variants. |
 | [`tests/`](tests/README.md) | The verification and validation suites, the reference engine, and the gold files. |
 | [`examples/`](examples/README.md) | Numbered tutorials. Each one generates its own figures. |
 | [`scripts/`](scripts/README.md) | Tools: build, plotting, and a comparison of the inertia methods. |
@@ -305,7 +307,7 @@ CI installs gfo and runs the suite on Linux, Windows and macOS with Python 3.10 
 
 ## Status
 
-gfo contains one optimizer (PSO) with 14 inertia methods and 4 learning methods, runs on several cores, seven example problems, post-processing, and a benchmark against pymoo and pygmo.
+gfo contains one optimizer (PSO) with 14 inertia methods, 4 learning methods and cooperating swarms, runs on several cores, seven example problems, post-processing, and a benchmark against pymoo and pygmo.
 
 ## License
 

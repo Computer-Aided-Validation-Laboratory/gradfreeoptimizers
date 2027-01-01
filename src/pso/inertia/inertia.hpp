@@ -157,6 +157,12 @@ const InertiaMethodInfo& get_inertia_info(InertiaMethod method);
 const std::vector<ParameterField<InertiaSettings, InertiaParameters>>& get_inertia_fields();
 
 /**
+ * @brief Whether the weights depend on the state of the swarm. If not, they are known before the
+ * run.
+ */
+bool is_adaptive(InertiaMethod method);
+
+/**
  * @brief Find an inertia method by its name, e.g. "linear".
  *
  * @throws std::invalid_argument if there is no method with this name.

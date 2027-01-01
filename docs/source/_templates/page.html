@@ -1,6 +1,8 @@
 {#- Furo's page with another footer: "Developed by" instead of the copyright line.
     The links to the next and previous page are copied from Furo. #}
 {% extends "!page.html" %}
+{#- In the head, because Furo reads the theme at the start of the body. #}
+{% block extrahead %}{{ super() }}<script src="{{ pathto('_static/default_theme.js', 1) }}"></script>{% endblock %}
 {% block footer %}
         <div class="related-pages">
           {% if next -%}

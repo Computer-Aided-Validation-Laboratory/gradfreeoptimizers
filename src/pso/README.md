@@ -8,10 +8,11 @@ This folder holds the C++ engine behind `gfo.pso`. This page covers:
 | File | What it holds |
 |---|---|
 | `pso.hpp` | The public interface: `GBSwarmTopology`, `PSOSettings`, `PSOResult`, `run_pso`, `run_pso_batch`, and the engine itself (`pso_detail::run_engine`, a template shared by both modes, with the particle update and wall reflection). |
-| `pso.cpp` | The `GBSwarmTopology` constructor, which also initializes the swarm. |
+| `pso.cpp` | `GBSwarmTopology::initialize`, which gives the swarm its first positions and velocities. |
 | [`inertia/`](inertia/README.md) | The 14 inertia methods. |
 | [`learning/`](learning/README.md) | The learning methods: standard, CLPSO, ECLPSO and DLS. |
-| `method_settings.hpp` | What both kinds of methods share: finding a method by name, checking its parameters, filling in the defaults. |
+| [`multi_swarm/`](multi_swarm/README.md) | Several swarms that solve one problem together: CPSO-S_K and CPSO-H_K. |
+| `method_settings.hpp` | What all kinds of methods share: finding a method by name, checking its parameters, filling in the defaults. |
 | `pso_workers.hpp`, `pso_workers_constants.hpp`, `short_sleep.hpp`, `short_sleep.cpp` | The same loop on several processes with shared memory, its constants, and the timer for waiting workers. |
 | `pso_diagnostics.hpp`, `pso_diagnostics.cpp` | Everything a run reports: `PSODiagnostics` (timings), the console output and the output files (`history.csv`, `domain.csv`, `loss.csv`). Kept out of `run_engine` so the loop reads as the algorithm. |
 | `wyrand.hpp` | The random number stream (wyrand). Any number in it can be computed directly from its position. |
@@ -29,7 +30,7 @@ The Python wrapper (argument checks, choosing the mode) is in [`src/gfo/optimize
 
 gfo implements the standard **global-best PSO** (gbest topology) with a velocity clamp and reflecting walls. It minimizes.
 
-This section describes the default run. Two parts of the velocity update can be replaced: the inertia weight $w$ ([`inertia/`](inertia/README.md)) and the two points a particle is pulled towards ([`learning/`](learning/README.md)). Everything else stays the same.
+This section describes the default run. Two parts of the velocity update can be replaced: the inertia weight $w$ ([`inertia/`](inertia/README.md)) and the two points a particle is pulled towards ([`learning/`](learning/README.md)). Several swarms can also share the dimensions of a problem ([`multi_swarm/`](multi_swarm/README.md)). Everything else stays the same.
 
 ### 1.1 Search space
 
@@ -80,7 +81,7 @@ $$
 
 Once every particle has done steps 1 to 6, the global best is updated. The particles are scanned in index order, and $g$ moves to $p_i$ only if $f(p_i) < f(g)$. Ties therefore go to the lowest index. The new global best value is appended to `loss_history`.
 
-A run evaluates exactly $n \cdot T$ points (`result.evaluations`). Only the learning method `dimensional` (DLS) evaluates more.
+A run evaluates exactly $n \cdot T$ points (`result.evaluations`). The learning method `dimensional` (DLS) evaluates more, and with several swarms it is $n \cdot T$ points for each swarm.
 
 ### 1.4 Details that matter
 
@@ -162,7 +163,7 @@ The Cantor pairing is one-to-one and doesn't need $n$ or $T$. So:
 - **A particle's numbers don't depend on the swarm size or the run length.** Particle 3 in iteration 10 gets the same $r_1, r_2$ whether the swarm has 10 particles or 1000.
 - **A run can be recreated from its seed alone.** `tests/reference_engine.py` does this in pure Python, bit for bit.
 
-The inertia methods and learning methods use the same stream from position $2^{63}$ on, so they never change the numbers above ([overview](learning/README.md#random-numbers)). There is no limit on the size of a run: positions wrap around at $2^{64}$. Only extremely long runs reach positions that are already used elsewhere. They then use some numbers twice, but stay reproducible.
+The inertia, learning and multi-swarm methods use the same stream from position $2^{63}$ on, so they never change the numbers above ([overview](learning/README.md#random-numbers)). There is no limit on the size of a run: positions wrap around at $2^{64}$. Only extremely long runs reach positions that are already used elsewhere. They then use some numbers twice, but stay reproducible.
 
 ### 2.3 Bit-for-bit identical builds
 
@@ -179,7 +180,7 @@ Both modes share the swarm update above. For the same objective, seed and settin
 | Mode | C++ entry point | Objective signature | Used from Python by |
 |---|---|---|---|
 | C++ objective | `run_pso` | `double f(const double* x, size_t d)` | `gfo.pso(gfo.cpp_problems.X(), ...)`. The whole run stays in C++, with the GIL released. |
-| Batch objective | `run_pso_batch` | `double f(const double* X, size_t n, size_t d, double* out)`, which returns the seconds spent inside the objective, or a negative number if it didn't measure it | `gfo.pso(python_callable, ...)`. The callable gets a fresh `(n, d)` numpy array once per iteration and returns `n` values. With `vectorized=False`, gfo calls it once per row instead. DLS makes additional calls for its trials. |
+| Batch objective | `run_pso_batch` | `double f(const double* X, size_t n, size_t d, double* out)`, which returns the seconds spent inside the objective, or a negative number if it didn't measure it | `gfo.pso(python_callable, ...)`. The callable gets a fresh `(n, d)` numpy array once per iteration (and swarm) and returns `n` values. With `vectorized=False`, gfo calls it once per row instead. DLS makes additional calls for its trials. |
 
 In C++ mode, moving a particle and evaluating it are fused into one loop body. In batch mode, the engine moves every particle, then makes **one** call for the whole swarm from the calling thread, outside any parallel region. That means the objective doesn't need to be thread safe.
 
@@ -190,7 +191,7 @@ In C++ mode, moving a particle and evaluating it are fused into one loop body. I
 - **One thread** starts no OpenMP team. The particle update is cheap, so this is usually fastest.
 - **Several threads** pay off when one iteration's work in C++ is well above the OpenMP start-up cost of tens of microseconds, i.e. for expensive C++ objectives. In C++ mode the objective is called from several threads at once, so it **must be thread safe**.
 
-A Python objective doesn't get faster with threads, because one Python interpreter runs code on one core at a time. For this there are **worker processes** (`pso_workers.hpp`): each has its own interpreter, and the swarm is in memory that they share. A worker takes a group of particles, moves and evaluates them, then takes the next group. The last worker to finish updates the global best and starts the next iteration.
+A Python objective doesn't get faster with threads, because one Python interpreter runs code on one core at a time. For this there are **worker processes** (`pso_workers.hpp`): each has its own interpreter, and the swarm is in memory that they share. A worker takes a group of particles, moves and evaluates them, then takes the next group. The last worker to finish updates the global best and starts the next iteration. With several swarms, this happens once per swarm, because they take turns.
 
 From Python, `parallel=gfo.ParallelSettings(workers=..., threads_per_worker=...)` sets both.
 
@@ -248,7 +249,7 @@ PSOResult result {run_pso(problem, d, lo, hi, settings)};
 - Walls always reflect. Other boundary rules are not implemented.
 - Minimization only. Negate the objective to maximize.
 - Box bounds only, and they must be finite with `lo < hi` in every dimension.
-- A fixed budget: `iterations × n_particles` evaluations, plus the trials of DLS.
+- A fixed budget: `iterations × n_particles` evaluations for each swarm, plus the trials of DLS.
 
 ## References
 

@@ -160,12 +160,14 @@ inline constexpr const char* LOSS_FILENAME {"loss.csv"};
 //Create history.csv and write its header: iteration, particle, x0 ... x{ndims-1}, f.
 std::ofstream open_history_file(const std::filesystem::path& folder, size_t ndims);
 
-//Append one iteration to history.csv, one row per particle. xphys holds the positions in physical
-//coordinates (row-major, nparticles x ndims) and fvals their objective values.
+//Append one turn to history.csv, one row per particle. first_particle is the number of its first
+//particle, counted over all swarms. points holds the evaluated points in physical coordinates
+//(row-major, particles of the turn x ndims) and fvals their objective values.
 void append_history(
     std::ofstream& file,
     int iteration,
-    const std::vector<double>& xphys,
+    size_t first_particle,
+    const std::vector<double>& points,
     const std::vector<double>& fvals,
     size_t ndims
 );

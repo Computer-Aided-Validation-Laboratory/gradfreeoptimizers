@@ -29,11 +29,11 @@ gfo is a C++ library with a thin Python layer on top. This folder holds both. Th
 
 | Path | Language | What it is |
 |---|---|---|
-| [`pso/`](pso/) | C++ | The particle swarm engine (`pso.hpp`, `pso.cpp`), the variants (`inertia/`, `learning/`), the runs on several processes (`pso_workers.hpp`), its timings and output (`pso_diagnostics.hpp/.cpp`), its random number stream (`wyrand.hpp`) and the Python binding (`pso_bindings.cpp`). The [README there](pso/README.md) explains the algorithm and implementation. |
+| [`pso/`](pso/) | C++ | The particle swarm engine (`pso.hpp`, `pso.cpp`), the variants (`inertia/`, `learning/`, `multi_swarm/`), the runs on several processes (`pso_workers.hpp`), its timings and output (`pso_diagnostics.hpp/.cpp`), its random number stream (`wyrand.hpp`) and the Python binding (`pso_bindings.cpp`). The [README there](pso/README.md) explains the algorithm and implementation. |
 | [`exampleProblems/`](exampleProblems/) | C++ | One header per test function: Sphere, Ellipsoid, Rosenbrock, Rastrigin, Ackley, Griewank, Schwefel. `exampleProblems.hpp` includes them all. All of it is header-only. |
 | [`gfo/`](gfo/) | Python | The installable package (`import gfo`). |
 | [`gfo/optimizer.py`](gfo/optimizer.py) | Python | `gfo.pso`. It validates arguments, turns them into `PSOSettings`, and calls the right C++ entry point. |
-| [`gfo/inertia_settings.py`](gfo/inertia_settings.py), [`gfo/learning_settings.py`](gfo/learning_settings.py) | Python | `gfo.InertiaSettings` and `gfo.LearningSettings`: the variants, with all their parameters. `method_settings.py` has the code they share. |
+| [`gfo/inertia_settings.py`](gfo/inertia_settings.py), [`gfo/learning_settings.py`](gfo/learning_settings.py), [`gfo/multi_swarm_settings.py`](gfo/multi_swarm_settings.py) | Python | `gfo.InertiaSettings`, `gfo.LearningSettings` and `gfo.MultiSwarmSettings`: the variants, with all their parameters. `method_settings.py` has the code they share. |
 | [`gfo/parallel_settings.py`](gfo/parallel_settings.py), [`gfo/workers.py`](gfo/workers.py) | Python | `gfo.ParallelSettings`, and the worker processes that evaluate a Python objective on several cores. |
 | [`gfo/constants/`](gfo/constants/) | Python | Defaults and fixed values, one file per purpose. The file and column names in `post_constants.py` must match what `pso_diagnostics.cpp` writes. |
 | [`gfo/problems/`](gfo/problems/) | Python | numpy versions of the example problems, all implementing `gfo.problems.IProblem`. |
@@ -47,7 +47,7 @@ Nothing in `src/` needs compiling except the extension. The sources and compiler
 
 | Target | Sources | Output |
 |---|---|---|
-| `--target extension` (default) | the engine (`pso.cpp`, `pso_diagnostics.cpp`, `short_sleep.cpp`, `inertia/inertia.cpp` and `learning/learning.cpp` in `pso/`), and `pso/pso_bindings.cpp` | `src/gfo/_pso<EXT_SUFFIX>` (e.g. `_pso.cp312-win_amd64.pyd`), next to the Python files |
+| `--target extension` (default) | the engine (`pso.cpp`, `pso_diagnostics.cpp`, `short_sleep.cpp`, `inertia/inertia.cpp`, `learning/learning.cpp` and `multi_swarm/multi_swarm.cpp` in `pso/`), and `pso/pso_bindings.cpp` | `src/gfo/_pso<EXT_SUFFIX>` (e.g. `_pso.cp312-win_amd64.pyd`), next to the Python files |
 | `--target example` | the engine, and `../examples/cpp_example.cpp` | `build/gfo_example(.exe)` |
 
 The build flags are C++23, `-O3`, OpenMP and `-ffp-contract=off` (for bit-exact results). On Windows the runtime is linked statically. `import gfo` fails with a clear message if the extension is missing or was built for another Python.

@@ -38,7 +38,7 @@ python scripts/plot_optimizer.py -r cpp_example_run
 ## How the examples are written
 
 - **Cells.** Lines starting with `# %%` split each script into sections with explanations. VS Code and PyCharm run these as notebook-style cells, so you can step through an example interactively.
-- **Docs-ready.** The layout (a reST title in the module docstring, then `# %%` text blocks) is the [Sphinx-Gallery](https://sphinx-gallery.github.io/) format. On Read the Docs, the same scripts can be turned into tutorial pages with their figures, so the docs and the examples can never drift apart.
+- **Docs-ready.** The layout (a reST title in the module docstring, then `# %%` text blocks) is the [Sphinx-Gallery](https://sphinx-gallery.github.io/) format. The website turns the same scripts into tutorial pages, so the docs and the examples can never drift apart.
 - **Only gfo.** Everything is done with `gfo.pso`, the example problems and `gfo.post`. The only matplotlib call is `plt.close(fig)` after saving, as the `gfo.post` docs ask.
 - **Deterministic.** Every example fixes its seed, so it produces the same numbers and figures on every machine.
 

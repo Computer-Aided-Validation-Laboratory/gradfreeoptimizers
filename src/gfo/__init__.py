@@ -26,6 +26,7 @@ Contents:
 - ``gfo.InertiaSettings``: methods that vary the inertia weight during a run.
 - ``gfo.LearningSettings``: which best positions attract the particles
   (standard PSO, CLPSO, ECLPSO or DLS).
+- ``gfo.MultiSwarmSettings``: several swarms that solve the problem together (CPSO).
 - ``gfo.ParallelSettings``: number of processes and threads of a run.
 - ``gfo.problems``: Python example problems (numpy, vectorized).
 - ``gfo.cpp_problems``: the same problems in C++. Pass the problem itself to
@@ -51,6 +52,7 @@ except ImportError as exc:
 from gfo import problems
 from gfo.inertia_settings import InertiaSettings
 from gfo.learning_settings import LearningSettings
+from gfo.multi_swarm_settings import MultiSwarmSettings
 from gfo.optimizer import CppProblem, pso
 from gfo.parallel_settings import ParallelSettings
 
@@ -69,6 +71,7 @@ __all__ = [
     "CppProblem",
     "InertiaSettings",
     "LearningSettings",
+    "MultiSwarmSettings",
     "PSODiagnostics",
     "PSOResult",
     "PSOSettings",

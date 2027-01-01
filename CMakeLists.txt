@@ -45,6 +45,7 @@ add_library(gfo_engine STATIC
     src/pso/short_sleep.cpp
     src/pso/inertia/inertia.cpp
     src/pso/learning/learning.cpp
+    src/pso/multi_swarm/multi_swarm.cpp
 )
 target_include_directories(gfo_engine PUBLIC src)
 target_compile_features(gfo_engine PUBLIC cxx_std_23)

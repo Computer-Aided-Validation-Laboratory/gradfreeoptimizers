@@ -290,13 +290,15 @@ def plot_inertia_curve(inertia_history: np.ndarray | None) -> Figure:
     ------
     ValueError
         If the history is None (``iteration_fitness`` and ``rank`` give every
-        particle its own inertia weight), not one-dimensional, or shorter than
-        2 iterations.
+        particle its own inertia weight, and with several swarms, methods that
+        depend on the swarm give every swarm its own), not one-dimensional, or
+        shorter than 2 iterations.
     """
     if inertia_history is None:
         raise ValueError(
             "This run has no single inertia curve: with the methods "
-            "'iteration_fitness' and 'rank' every particle has its own inertia weight"
+            "'iteration_fitness' and 'rank' every particle has its own inertia weight, "
+            "and several swarms can have different ones"
         )
     history: np.ndarray = np.asarray(inertia_history, dtype=float)
     if history.ndim != 1 or len(history) < 2:

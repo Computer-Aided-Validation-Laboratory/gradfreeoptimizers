@@ -68,6 +68,7 @@
 #include <vector>
 
 #include "../method_settings.hpp"
+#include "../wyrand.hpp"
 #include "best_intervals.hpp"
 
 /**
@@ -241,6 +242,7 @@ struct LearningState {
     LearningParameters parameters;
     size_t nparticles;
     size_t ndims;
+    wyrand::ParticleNumbering numbering;  //Which random numbers the particles use.
     bool reads_other_bests;  //See LearningMethodInfo.
     bool uses_intervals;     //See LearningMethodInfo.
     bool uses_trials;        //See LearningMethodInfo.
@@ -294,6 +296,7 @@ struct LearningState {
         const LearningParameters& parameters_,
         size_t nparticles_,
         size_t ndims_,
+        const wyrand::ParticleNumbering& numbering_,
         double* shared_memory
     );
 

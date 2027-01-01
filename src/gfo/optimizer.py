@@ -3,7 +3,8 @@
 ``gfo.pso`` accepts three kinds of objectives:
 
 - Vectorized Python function (default): called once per iteration with all
-  points, shape (n, d), and returns the n values.
+  points, shape (n, d), and returns the n values. With several swarms, once per
+  swarm.
 - Python function of one point (``vectorized=False``): called once per
   particle with a point of shape (d,).
 - Problem from ``gfo.cpp_problems``: evaluated in C++, without calling Python.
@@ -31,6 +32,7 @@ from gfo.constants.pso_defaults import (
 )
 from gfo.inertia_settings import InertiaSettings, build_cpp_inertia
 from gfo.learning_settings import LearningSettings, build_cpp_learning
+from gfo.multi_swarm_settings import MultiSwarmSettings, build_cpp_multi_swarm
 from gfo.parallel_settings import (
     ParallelLayout,
     ParallelSettings,
@@ -82,6 +84,7 @@ def pso(
     iterations: int = DEFAULT_ITERATIONS,
     inertia: float | InertiaSettings = DEFAULT_INERTIA,
     learning: LearningSettings | None = None,
+    multiswarm: MultiSwarmSettings | None = None,
     acceleration1: float = DEFAULT_ACCELERATION,
     acceleration2: float = DEFAULT_ACCELERATION,
     max_velocity_rate: float = DEFAULT_MAX_VELOCITY_RATE,
@@ -120,9 +123,10 @@ def pso(
         Number of dimensions. Can be omitted if ``lo`` or ``hi`` has one number
         per dimension.
     n_particles : int
-        Number of particles.
+        Number of particles. With several swarms (``multiswarm``), of each swarm.
     iterations : int
-        Number of iterations. Each one evaluates every particle once.
+        Number of iterations. Each one evaluates every particle of every swarm
+        once.
     inertia : float or InertiaSettings
         Inertia weight, the factor on a particle's previous velocity. A number
         gives a constant weight (default: 0.729, the constriction value of Clerc
@@ -140,6 +144,14 @@ def pso(
 
             learning_settings = gfo.LearningSettings("comprehensive")
             gfo.pso(objective, lo, hi, d=10, learning=learning_settings)
+
+    multiswarm : MultiSwarmSettings, optional
+        Several swarms that solve the problem together. Default: a single swarm.
+        See ``gfo.MultiSwarmSettings``, for example six swarms that each
+        optimize five of the 30 dimensions (CPSO-S_K)::
+
+            multi_swarm_settings = gfo.MultiSwarmSettings("cooperative", n_swarms=6)
+            gfo.pso(objective, lo, hi, d=30, multiswarm=multi_swarm_settings)
 
     acceleration1, acceleration2 : float
         Strength of the attraction to the personal best (cognitive) and to the
@@ -195,7 +207,7 @@ def pso(
         (columns iteration, particle, x0 ... x{d-1}, f), and the bounds to
         ``domain.csv``. ``gfo.post`` makes figures from these files. The trials
         of DLS are not included. The file has
-        ``n_particles * iterations`` rows, so long runs become much slower and
+        ``n_particles * iterations`` rows per swarm, so long runs become much slower and
         produce large files: 500 particles, 50 dimensions and 200 iterations
         give about 72 MB.
 
@@ -210,7 +222,7 @@ def pso(
           (iterations,).
         - ``inertia_history``: inertia weight of every iteration, shape
           (iterations,). NaN for iteration 0, which has no velocity update.
-          None for methods with a separate weight for each particle.
+          None for methods with a separate weight for each particle or swarm.
         - ``evaluations``: number of evaluated points, including the trials of
           DLS.
         - ``diagnostics``: timings in seconds.
@@ -220,8 +232,9 @@ def pso(
     TypeError
         If ``objective`` is neither callable nor a C++ problem, a Python
         objective returns something that is not numbers, ``inertia`` is
-        neither a number nor a ``gfo.InertiaSettings``, or ``learning`` is not a
-        ``gfo.LearningSettings``.
+        neither a number nor a ``gfo.InertiaSettings``, ``learning`` is not a
+        ``gfo.LearningSettings``, or ``multiswarm`` is not a
+        ``gfo.MultiSwarmSettings``.
     ValueError
         If a setting is invalid, the bounds do not match ``d``, ``lo >= hi``
         in some dimension, or a vectorized objective returns the wrong number
@@ -296,6 +309,8 @@ def pso(
     settings.inertia = build_cpp_inertia(inertia)
     if learning is not None:
         settings.learning = build_cpp_learning(learning)
+    if multiswarm is not None:
+        settings.multi_swarm = build_cpp_multi_swarm(multiswarm)
     settings.acceleration1 = float(acceleration1)
     settings.acceleration2 = float(acceleration2)
     settings.max_velocity_rate = float(max_velocity_rate)

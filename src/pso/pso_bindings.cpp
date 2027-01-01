@@ -6,8 +6,8 @@
  * Defines the module gfo._pso. It is an internal interface: users call gfo.pso, which checks its
  * arguments and then calls one of these functions:
  *
- *  - optimize_python_objective : objective written in Python. Called once per iteration with an
- *                                array of shape (n, d), one row per particle.
+ *  - optimize_python_objective : objective written in Python. Called once per iteration and swarm
+ *                                with an array of shape (n, d), one row per particle.
  *  - optimize_problem          : one of the C++ example problems (gfo._pso.problems). No Python
  *                                code runs during the optimization.
  *  - worker functions          : Python objective on several processes, see pso_workers.hpp and
@@ -379,7 +379,9 @@ std::string settings_repr(const PSOSettings& s){
     std::ostringstream out;
     out << "PSOSettings(iterations=" << s.iterations << ", particles=" << s.particles
         << ", inertia=" << describe_inertia(s.inertia)
-        << ", learning=" << describe_learning(s.learning) << ", acceleration1=" << s.acceleration1
+        << ", learning=" << describe_learning(s.learning)
+        << ", multi_swarm=" << describe_multi_swarm(s.multi_swarm)
+        << ", acceleration1=" << s.acceleration1
         << ", acceleration2=" << s.acceleration2 << ", max_velocity_rate=" << s.max_velocity_rate
         << ", initial_velocity_rate=" << s.initial_velocity_rate << ", seed=" << s.seed
         << ", threads=" << s.threads
@@ -472,6 +474,38 @@ PYBIND11_MODULE(_pso, m){
         "Every learning method: {name: {parameter: default}}. The default inf means no limit."
     );
 
+    //MULTI-SWARM (used by gfo/multi_swarm_settings.py).
+    py::class_<MultiSwarmSettings> multi_swarm_settings(
+        m,
+        "MultiSwarmSettings",
+        "Swarms of a run. A parameter that is None gets the method's default."
+    );
+    multi_swarm_settings
+        .def(
+            py::init([](const std::string& method){
+                return MultiSwarmSettings(find_multi_swarm_method(method));
+            }),
+            py::arg("method")
+        )
+        .def_property_readonly(
+            "method",
+            [](const MultiSwarmSettings& s){
+                return get_multi_swarm_info(s.method).name;
+            }
+        )
+        .def("__repr__", [](const MultiSwarmSettings& s){
+            return "MultiSwarmSettings(" + describe_multi_swarm(s) + ")";
+        });
+    bind_parameters(multi_swarm_settings, get_multi_swarm_fields());
+    m.def(
+        "multi_swarm_methods",
+        []{
+            return list_methods(get_multi_swarm_methods());
+        },
+        "Every multi-swarm method: {name: {parameter: default}}. The default 0 of n_swarms means "
+        "that it depends on the number of dimensions."
+    );
+
     //SETTINGS.
     py::class_<PSOSettings>(
         m,
@@ -483,6 +517,7 @@ PYBIND11_MODULE(_pso, m){
         .def_readwrite("particles", &PSOSettings::particles)
         .def_readwrite("inertia", &PSOSettings::inertia)
         .def_readwrite("learning", &PSOSettings::learning)
+        .def_readwrite("multi_swarm", &PSOSettings::multi_swarm)
         .def_readwrite("acceleration1", &PSOSettings::acceleration1)
         .def_readwrite("acceleration2", &PSOSettings::acceleration2)
         .def_readwrite("max_velocity_rate", &PSOSettings::max_velocity_rate)
@@ -572,7 +607,7 @@ PYBIND11_MODULE(_pso, m){
                 return to_numpy(*r.inertia_history);
             },
             "Inertia weight of every iteration, NaN for iteration 0 (it has no velocity update). "
-            "None if every particle has its own."
+            "None if every particle or every swarm has its own."
         )
         .def_readonly("evaluations", &PSOResult::evaluations)
         .def_readonly("diagnostics", &PSOResult::diagnostics)
@@ -605,6 +640,16 @@ PYBIND11_MODULE(_pso, m){
         py::arg("d"),
         py::arg("workers"),
         "Bytes of shared memory a worker run needs."
+    );
+    m.def(
+        "count_turn_particles",
+        [](const PSOSettings& settings, size_t d){
+            return pso_workers::count_turn_particles(pso_detail::resolve_setup(settings, d));
+        },
+        py::arg("settings"),
+        py::arg("d"),
+        "Number of particles that move at the same time: those of one swarm, or of all "
+        "swarms with parallel_swarms."
     );
     m.def(
         "prepare_worker_run",

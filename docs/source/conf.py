@@ -11,15 +11,60 @@ author = "The CAV Team"
 release = re.search(r'__version__ = "(.+)"', INIT_FILE.read_text("utf-8")).group(1)
 version = release
 
-extensions = ["sphinx_copybutton", "sphinx_design"]
+extensions = [
+    "sphinx.ext.autodoc",
+    "sphinx.ext.autosummary",
+    "sphinx.ext.mathjax",
+    "sphinx.ext.napoleon",
+    "sphinx.ext.todo",
+    "sphinx.ext.viewcode",
+    "sphinx_copybutton",
+    "sphinx_design",
+    "sphinx_gallery.gen_gallery",
+    "sphinxcontrib.bibtex",
+]
 templates_path = ["_templates"]
-exclude_patterns = ["_includes"]  # Text that several pages include.
+exclude_patterns = [
+    "_includes",  # Text that several pages include.
+    "examples/pso/index.rst",  # Made by Sphinx-Gallery, examples/pso.rst replaces it.
+    "sg_execution_times.rst",
+    "examples/pso/sg_execution_times.rst",
+]
+
+# Placeholders are ".. todo::" blocks, and todo.rst lists all of them. Set this to
+# False to hide them.
+todo_include_todos = True
+
+# Python API: one page per function and class, made from the docstrings.
+autosummary_generate = True
+autodoc_typehints = "none"  # The docstrings have the types.
+autodoc_member_order = "bysource"
+add_module_names = False
+python_maximum_signature_line_length = 88
+napoleon_google_docstring = False
+napoleon_custom_sections = [
+    ("Inputs", "Parameters"),
+    ("Attributes", "params_style"),  # Allows several names in one line, "lo, hi : float".
+]
+
+# Examples: a page for every script in examples/. The scripts are not run, because
+# all of them together take about half an hour.
+sphinx_gallery_conf = {
+    "examples_dirs": "../../examples",
+    "gallery_dirs": "examples/pso",
+    "within_subsection_order": "FileNameSortKey",
+    "plot_gallery": False,
+    "download_all_examples": False,
+}
+
+bibtex_bibfiles = ["references.bib"]
+bibtex_default_style = "alpha"
+bibtex_reference_style = "author_year"
 
 html_theme = "furo"
 html_title = "gradfreeoptimizers"
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
-html_js_files = ["default_theme.js"]
 # index.rst only holds the table of contents. The home page is a template of its own.
 html_additional_pages = {"index": "landing.html"}
 

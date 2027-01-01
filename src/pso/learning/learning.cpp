@@ -165,8 +165,10 @@ constexpr size_t count_doubles(size_t count){
 //RANDOM NUMBERS. All parts of a run share one random stream, each starting at its own position:
 //      0            swarm and velocity updates (pso_detail::first_draw)
 //      2^63         inertia weights (inertia.cpp)
+//      2^63 + 2^61  exchange between swarms (multi_swarm.cpp)
 //      2^63 + 2^62  learning method
-//Here every (iteration, particle) pair has 3 * ndims + 2 consecutive numbers:
+//Here every (iteration, particle) pair has 3 * total_ndims + 2 consecutive numbers (see
+//wyrand::ParticleNumbering). A swarm with ndims dimensions uses the first 3 * ndims + 2 of them:
 //      3 * d        whether to learn from another particle in dimension d
 //      3 * d + 1    first candidate for dimension d
 //      3 * d + 2    second candidate for dimension d
@@ -351,11 +353,13 @@ LearningState::LearningState(
     const LearningParameters& parameters_,
     size_t nparticles_,
     size_t ndims_,
+    const wyrand::ParticleNumbering& numbering_,
     double* shared_memory
 )
     : parameters(parameters_),
       nparticles(nparticles_),
       ndims(ndims_),
+      numbering(numbering_),
       reads_other_bests(get_learning_info(parameters_.method).reads_other_bests),
       uses_intervals(get_learning_info(parameters_.method).uses_intervals),
       uses_trials(get_learning_info(parameters_.method).uses_trials),
@@ -523,9 +527,9 @@ void LearningState::choose_exemplars(
 ){
 
     //draw(k) is random number k of this particle in this iteration, see FIRST_LEARNING_DRAW.
-    const std::uint64_t numbers_per_cell {3 * static_cast<std::uint64_t>(ndims) + 2};
+    const std::uint64_t numbers_per_cell {3 * numbering.total_ndims + 2};
     const std::uint64_t cell {
-        wyrand::calc_cell(static_cast<std::uint64_t>(iteration), particle_idx)
+        numbering.get_cell(static_cast<std::uint64_t>(iteration), particle_idx)
     };
     const std::uint64_t first {FIRST_LEARNING_DRAW + numbers_per_cell * cell};
     auto draw = [&](std::uint64_t place){

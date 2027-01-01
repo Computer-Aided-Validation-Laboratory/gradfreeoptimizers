@@ -387,9 +387,10 @@ All of them come from the run's one stream, and every number has a fixed place:
 |---|---|
 | 0 | starting swarm, $r_1$, $r_2$ |
 | $2^{63}$ | inertia weight |
+| $2^{63} + 2^{61}$ | exchange between swarms ([multi_swarm](../multi_swarm/README.md)) |
 | $2^{63} + 2^{62}$ | exemplars |
 
-Each pair of iteration and particle has its own cell of $3d + 2$ numbers there: three per dimension (the check against $Pc$, and the two candidates), and two for the case that no dimension follows another particle. Numbers that aren't needed are never calculated.
+Each pair of iteration and particle has its own cell of $3d + 2$ numbers there: three per dimension (the check against $Pc$, and the two candidates), and two for the case that no dimension follows another particle. Numbers that aren't needed are never calculated. With several swarms, $d$ is the number of dimensions of the whole problem, and the particles are numbered over all swarms.
 
 - For the same seed, CLPSO starts from the same swarm as the standard PSO.
 - A run is bit for bit the same on any number of threads and workers.

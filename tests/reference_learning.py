@@ -78,10 +78,18 @@ def choose_reference_exemplars(
     *,
     d: int,
     seed: int,
+    total_d: int | None = None,
+    first_particle: int = 0,
 ) -> list[int]:
-    """The particle to follow in every dimension, chosen in ``iteration``."""
+    """The particle to follow in every dimension, chosen in ``iteration``.
+
+    With several swarms, ``total_d`` is the number of dimensions of the problem, and
+    ``first_particle`` the number of the swarm's first particle in the run.
+    """
     n: int = len(pbest_values)
-    start: int = FIRST_LEARNING_DRAW + (3 * d + 2) * calc_cell(iteration, particle)
+    numbers_per_cell: int = 3 * (total_d or d) + 2
+    cell: int = calc_cell(iteration, first_particle + particle)
+    start: int = FIRST_LEARNING_DRAW + numbers_per_cell * cell
 
     def draw_from(candidates: list[int], place: int) -> int:
         """Pick one of the candidates with one random number."""
@@ -103,7 +111,13 @@ def choose_reference_exemplars(
 
 
 def calc_reference_exemplars(
-    parameters: dict[str, float], values: np.ndarray, *, d: int, seed: int
+    parameters: dict[str, float],
+    values: np.ndarray,
+    *,
+    d: int,
+    seed: int,
+    total_d: int | None = None,
+    first_particle: int = 0,
 ) -> np.ndarray:
     """The exemplars every particle uses in the iteration after ``values``.
 
@@ -115,6 +129,8 @@ def calc_reference_exemplars(
         Values of all iterations so far, shape (iteration, n).
     d, seed : int
         The gfo.pso settings of the same names.
+    total_d, first_particle : int
+        See ``choose_reference_exemplars``.
 
     Returns
     -------
@@ -134,19 +150,33 @@ def calc_reference_exemplars(
                 probabilities[jj],
                 d=d,
                 seed=seed,
+                total_d=total_d,
+                first_particle=first_particle,
             )
         )
     return np.array(rows)
 
 
 def build_comprehensive_rule(
-    parameters: dict[str, float], *, d: int, seed: int
+    parameters: dict[str, float],
+    *,
+    d: int,
+    seed: int,
+    total_d: int | None = None,
+    first_particle: int = 0,
 ) -> Callable[[ReferenceSwarm], ReferenceTargets]:
     """CLPSO: every dimension follows the personal best of its exemplar."""
 
     def choose_targets(swarm: ReferenceSwarm) -> ReferenceTargets:
         """Targets of one iteration."""
-        exemplars = calc_reference_exemplars(parameters, swarm.values, d=d, seed=seed)
+        exemplars = calc_reference_exemplars(
+            parameters,
+            swarm.values,
+            d=d,
+            seed=seed,
+            total_d=total_d,
+            first_particle=first_particle,
+        )
         learned = np.take_along_axis(swarm.pbest_pos, exemplars, axis=0)
         return ReferenceTargets(learned=learned, has_social=False)
 
@@ -200,7 +230,13 @@ def calc_ranked_probability(
 
 
 def build_enhanced_rule(
-    parameters: dict[str, float], *, d: int, seed: int, width: float
+    parameters: dict[str, float],
+    *,
+    d: int,
+    seed: int,
+    width: float,
+    total_d: int | None = None,
+    first_particle: int = 0,
 ) -> Callable[[ReferenceSwarm], ReferenceTargets]:
     """ECLPSO. ``width`` is the width of the search range, for exploit_bound."""
     was_exploited: list[np.ndarray] = [np.zeros(d, dtype=bool)]
@@ -246,7 +282,14 @@ def build_enhanced_rule(
             )
             exemplars.append(
                 choose_reference_exemplars(
-                    jj, chosen_in, bests, probability, d=d, seed=seed
+                    jj,
+                    chosen_in,
+                    bests,
+                    probability,
+                    d=d,
+                    seed=seed,
+                    total_d=total_d,
+                    first_particle=first_particle,
                 )
             )
         learned = np.take_along_axis(swarm.pbest_pos, np.array(exemplars), axis=0)

@@ -1,6 +1,6 @@
 # `tests/`: the test suite
 
-The suite (about 1,290 tests, pytest) answers two separate questions:
+The suite (about 1,470 tests, pytest) answers two separate questions:
 
 - **Verification:** does the engine compute exactly the algorithm it claims to?
 - **Validation:** is that algorithm a good optimizer, i.e. does it solve problems as well as expected?
@@ -44,6 +44,7 @@ pytest tests/test_pso_rng.py -v        # one file
 | `test_pso_api.py` | ~89 | **The `gfo.pso` interface:** Python defaults equal the C++ defaults, bounds and `d` handling, the default numbers of workers and threads, every invalid input raises the right error, result shapes, the evaluation budget, the files written, and console output. |
 | `test_pso_inertia.py` | ~241 | **The inertia methods:** every method gives the weights of an independent Python version, and the same run on any number of threads and workers. Also edge cases (one particle, no iterations, NaN values), and wrong settings. A new method in the C++ table is tested automatically, and fails until it has a reference. |
 | `test_pso_learning.py` | ~366 | **The learning methods:** CLPSO, ECLPSO and DLS are recreated **bit for bit** by a Python version written from the papers, and combined with every inertia method. The same run on any number of threads and workers, edge cases, and wrong settings. |
+| `test_pso_multi_swarm.py` | ~181 | **Several swarms:** CPSO-S_K and CPSO-H_K are recreated **bit for bit** by a Python version written from the paper, also combined with inertia and learning methods. The same run on any number of threads and workers, edge cases, and wrong settings. |
 | `test_pso_workers.py` | ~153 | **Worker processes:** the same run as on one core, for different numbers of workers, threads and groups. Errors in the objective reach the main program, and a worker that died is reported and replaced. |
 | `test_problems.py` | ~190 | **The example problems:** values computed by hand, independent textbook loop versions, Python against C++ agreement, and the known minima. |
 | `test_pso_gold.py` | ~6 | **Regression gold:** SHA-256 hashes of every evaluated point, plus loss histories, for runs that between them use every setting. They catch *any* accidental change of results. |
@@ -54,7 +55,7 @@ pytest tests/test_pso_rng.py -v        # one file
 
 | File | Tests | What it checks |
 |---|---|---|
-| `test_pso_validation.py` | ~60 | It reliably solves the problems PSO is known to solve, converges at the expected (linear) rate, and beats random search with the same budget by a wide margin. It also solves textbook problems written independently of `gfo.problems`, scales the right way with swarm size, contracts onto the optimum, and handles optima on the boundary, badly scaled dimensions, noise and plateaus. CLPSO, ECLPSO and DLS are checked on the kind of problem they are meant for. |
+| `test_pso_validation.py` | ~62 | It reliably solves the problems PSO is known to solve, converges at the expected (linear) rate, and beats random search with the same budget by a wide margin. It also solves textbook problems written independently of `gfo.problems`, scales the right way with swarm size, contracts onto the optimum, and handles optima on the boundary, badly scaled dimensions, noise and plateaus. CLPSO, ECLPSO, DLS and CPSO are checked on the kind of problem they are meant for. |
 | `test_pso_vs_pymoo.py` | ~18 | Compared statistically with an independent implementation (pymoo's PSO) over many seeds, with the same budget and coefficients. On solvable problems gfo's success rate must not be significantly lower (one-sided Fisher exact test). On hard problems its median error must be within a factor of pymoo's. Marked `slow`, and needs pymoo. |
 
 ## Helper modules
@@ -63,7 +64,7 @@ pytest tests/test_pso_rng.py -v        # one file
 |---|---|
 | `pso_testing.py` | `SwarmRecorder`, an objective wrapper that records every batch. `replay_bests`, `calc_swarm_steps` and `find_velocity_violations` rebuild the swarm from the recorded points. Replayed runs use the unit box as bounds, so physical points equal the engine's internal positions. |
 | `reference_engine.py` | **The test oracle:** a pure-Python PSO engine written from the algorithm description, not translated from the C++. It includes wyrand (run sequentially, which also proves the engine's random-access formula), the stream layout, and the full update. It is slow, so it's only used for small runs. |
-| `reference_inertia.py`, `reference_learning.py` | The same for the inertia and learning methods, written from the formulas and papers. |
+| `reference_inertia.py`, `reference_learning.py`, `reference_multi_swarm.py` | The same for the inertia, learning and multi-swarm methods, written from the formulas and papers. |
 | `tolerances.py` | Every numerical tolerance, grouped by *why* two numbers may differ: floating-point rounding, derived rounding, file precision. Rule: use the group that matches the reason, never a looser one "to be safe". |
 | `validation_targets.py` | The expected performance of each algorithm variant (success rates, error limits, convergence rates). Each value is measured over more seeds than the tests use and then given a margin. The measured value sits next to every target. |
 | `conftest.py` | Sets the matplotlib backend. |

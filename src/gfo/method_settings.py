@@ -1,8 +1,8 @@
 """Conversion of method settings to C++, shared by all kinds of methods.
 
-``gfo.InertiaSettings`` and ``gfo.LearningSettings`` are dataclasses with the
-field ``method`` and one field per parameter. Their C++ counterparts have the
-same names.
+``gfo.InertiaSettings``, ``gfo.LearningSettings`` and ``gfo.MultiSwarmSettings``
+are dataclasses with the field ``method`` and one field per parameter. Their C++
+counterparts have the same names.
 """
 
 from dataclasses import fields
@@ -10,7 +10,12 @@ from typing import TypeVar
 
 from gfo import _pso
 
-CppSettings = TypeVar("CppSettings", _pso.InertiaSettings, _pso.LearningSettings)
+CppSettings = TypeVar(
+    "CppSettings",
+    _pso.InertiaSettings,
+    _pso.LearningSettings,
+    _pso.MultiSwarmSettings,
+)
 
 
 def build_cpp_settings(

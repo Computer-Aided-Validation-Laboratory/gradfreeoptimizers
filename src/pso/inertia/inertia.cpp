@@ -152,6 +152,12 @@ const std::vector<ParameterField<InertiaSettings, InertiaParameters>>& get_inert
 }
 
 
+bool is_adaptive(InertiaMethod method){
+    return method == InertiaMethod::SuccessRate || method == InertiaMethod::GlobalBest
+        || has_particle_inertia(method);
+}
+
+
 InertiaMethod find_inertia_method(const std::string& name){
     return method_settings::find_method("inertia", METHODS, name).method;
 }

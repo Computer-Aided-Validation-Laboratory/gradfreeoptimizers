@@ -268,6 +268,17 @@ ENHANCED_SOLVED_CASES: tuple[SolvedCase, ...] = (
 )
 
 
+#### SEVERAL SWARMS (CPSO-S_K and CPSO-H_K) ####
+# One dimension per swarm, which suits separable problems. About as many
+# evaluations as the standard PSO with 500 iterations: 10 swarms with 50, and
+# 11 swarms with 45 iterations.
+# Measured on 2027-01-02 on 40 seeds, Rastrigin in 10 dimensions, 40 particles
+# per swarm. Largest error: cooperative 1.2e-6, cooperative_hybrid 2.3e-6. The
+# standard PSO has a median of 9.5. With parallel_swarms: 6.7e-6 and 4.5e-6.
+COOPERATIVE_ITERATIONS: dict[str, int] = {"cooperative": 50, "cooperative_hybrid": 45}
+COOPERATIVE_TOLERANCE = 1e-4
+
+
 #### DIMENSIONAL LEARNING (DLS) ####
 # Default inertia weight, 500 iterations.
 # Measured on 2026-12-31 on 40 seeds. Largest error: Sphere 0, Ackley 4.4e-16.
