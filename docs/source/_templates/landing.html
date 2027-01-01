@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ project }}</title>
+{#- The home page. Sphinx writes it over index.html (html_additional_pages in conf.py). #}<link rel="stylesheet" href="{{ pathto('_static/landing.css', 1) }}"><script>
+// Before the first paint. Furo uses the same name, with the values light, dark and auto.
+const saved=localStorage.getItem('theme')||'dark';
+if(saved==='light'||saved==='auto'&&matchMedia('(prefers-color-scheme: light)').matches)document.documentElement.dataset.theme='light';
+</script></head><body>
+<canvas class="bg" id="swarm" data-scroll="centre" aria-hidden="true"></canvas><nav class="wrap"><b>gfo</b><a href="{{ pathto('install/index') }}">Installation</a><a href="https://github.com/Computer-Aided-Validation-Laboratory/gradfreeoptimizers">GitHub</a><button class="theme" id="theme"><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg></button></nav><div class="wrap"><header class="hero"><div class="col"><h1>gradfree<br>optimizers</h1><p class="lead">Gradient-free optimizers for Python, with a compiled C++ core. Mix particle swarm variants freely, and get the same run from the same seed.</p><div class="install" style="margin-bottom:24px"><div class="cmd"><code><i>$</i> pip install gradfreeoptimizers</code><button id="copy">Copy</button></div></div><div><a class="btn" href="{{ pathto('install/index') }}">Install</a><a class="btn alt" href="#first">Your first run</a></div></div>
+<p class="credit">Made with gfo: <b>180 particles</b> minimise the <b>3D Lévi function</b><br>using <b>ECLPSO</b>, replayed from a real run.</p></header>
+<main><section class="first" id="first"><div><h2>Your first run</h2><p>Give gfo a function and its bounds. It returns the best point it found and the value there.</p></div><div class="install"><pre><em>import</em> gfo
+
+problem = gfo.problems.Ackley()
+result = gfo.pso(
+    problem.evaluate, problem.lo, problem.hi, d=10
+)
+<em>print</em>(result.best_val, result.best_pos)</pre></div></section>
+<section id="docs"><h2>Where to go next</h2><div class="links"><a class="card" href="{{ pathto('install/index') }}"><h3>Installation</h3><p>Step by step for Windows, Linux and macOS, including Python itself.</p></a><div class="card soon"><h3>Examples</h3><p>Short scripts, each teaching one idea. Coming soon.</p></div><div class="card soon"><h3>Algorithms</h3><p>The formulas, sources and defaults behind every PSO variant. Coming soon.</p></div><div class="card soon"><h3>Parallel runs</h3><p>Use threads or worker processes and get the same result. Coming soon.</p></div><div class="card soon"><h3>API reference</h3><p>Every function, setting and return value. Coming soon.</p></div></div></section></main></div>
+<footer><div class="wrap">Developed by <a href="https://github.com/Computer-Aided-Validation-Laboratory">the CAV Team</a><br>Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a href="https://pradyunsg.me">@pradyunsg</a>'s <a href="https://github.com/pradyunsg/furo">Furo</a></div></footer>
+<script>
+const root=document.documentElement,button=document.getElementById('theme');
+const current=()=>root.dataset.theme==='light'?'light':'dark';
+const nameButton=()=>button.setAttribute('aria-label',`Switch to ${current()==='dark'?'light':'dark'} mode`);
+button.onclick=()=>{
+  const theme=current()==='dark'?'light':'dark';
+  root.dataset.theme=theme;localStorage.setItem('theme',theme);nameButton();dispatchEvent(new Event('themechange'));
+};
+nameButton();
+document.getElementById('copy').onclick=async e=>{try{await navigator.clipboard.writeText('pip install gradfreeoptimizers');e.target.textContent='Copied'}catch{e.target.textContent='Select it'}setTimeout(()=>e.target.textContent='Copy',1500)}</script><script src="{{ pathto('_static/swarm_data.js', 1) }}"></script><script src="{{ pathto('_static/swarm.js', 1) }}"></script>
+</body></html>

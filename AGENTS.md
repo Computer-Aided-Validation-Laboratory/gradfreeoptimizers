@@ -60,6 +60,7 @@ pytest                                 # everything, takes several minutes
 | `scripts/` | Tools for building, plotting and comparing. |
 | `examples/` | Python examples, and one in C++. |
 | `benchmarks/` | Comparison with pymoo and pygmo. |
+| `docs/` | The website (Sphinx, Furo). `docs/requirements.txt` says how to build and preview it. |
 | `archive/`, `figures/`, `build/` | Local only, ignored by git. |
 
 ## Rules for the engine
@@ -125,7 +126,7 @@ Follow "Adding a method" in `src/pso/inertia/README.md`, or "Adding something ne
 5. Tests: bit for bit against the reference, every parallel mode, edge cases (one particle, one dimension, 0 and 1 iterations, NaN values), and wrong settings. Extend existing tests where possible.
 6. The README of the folder. A test checks that it names every method and default.
 7. Compare with the results of the paper, and run the A/B test.
-8. Propose a page for the website, once `docs/` exists.
+8. Propose a page for the website (`docs/`).
 
 ## Style
 
@@ -175,7 +176,7 @@ Follow the [CAVL style guides](https://github.com/Computer-Aided-Validation-Labo
 
 ## Documentation
 
-The documentation is the website (`docs/`, once it exists), the READMEs, the examples and the docstrings. It is the owner's own writing. Keeping it up to date is important, but the owner decides on the text.
+The documentation is the website (`docs/`), the READMEs, the examples and the docstrings. It is the owner's own writing. Keeping it up to date is important, but the owner decides on the text.
 
 What you may change without asking:
 

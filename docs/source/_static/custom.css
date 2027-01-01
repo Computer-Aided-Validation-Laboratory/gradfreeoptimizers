@@ -1,0 +1,29 @@
+/* Additions to Furo. The colours are in conf.py. */
+body {
+  --plasma: linear-gradient(95deg, #8f5bff 0%, #c154ff 32%, #f0569f 66%, #ffb054 100%);
+  --font-stack: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-stack--monospace: "Cascadia Code", Consolas, monospace;
+}
+body[data-theme="light"] {
+  --plasma: linear-gradient(95deg, #5a24e0 0%, #9a20e8 32%, #d6247f 66%, #e0650c 100%);
+}
+@media (prefers-color-scheme: light) {
+  body[data-theme="auto"] {
+    --plasma: linear-gradient(95deg, #5a24e0 0%, #9a20e8 32%, #d6247f 66%, #e0650c 100%);
+  }
+}
+/* Only the title of a page has the gradient. */
+article h1 {
+  width: fit-content;
+  padding-bottom: 0.1em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: var(--plasma);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+article h1 .headerlink { -webkit-text-fill-color: var(--color-brand-content); }
+/* Code boxes in the colours of the site instead of those of the highlighting style. */
+.highlight { background: var(--color-code-background) !important; }
+div.highlight { border: 1px solid var(--color-background-border); border-radius: 8px; }
