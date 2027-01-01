@@ -10,7 +10,6 @@ How well CLPSO solves problems is tested in test_pso_validation.py.
 
 from collections.abc import Callable
 from pathlib import Path
-from statistics import NormalDist
 from typing import get_args
 
 import numpy as np
@@ -38,6 +37,7 @@ from reference_learning import (
     build_dimensional_exemplar,
     build_dimensional_rule,
     build_enhanced_rule,
+    calc_inv_cdf,
     calc_learning_probability,
     calc_ranked_probability,
     calc_ranks,
@@ -48,7 +48,7 @@ from reference_learning import (
 METHODS: dict[str, dict[str, float]] = _pso.learning_methods()
 DEFAULTS: dict[str, float] = METHODS["comprehensive"]
 INERTIA_METHODS = list(_pso.inertia_methods())
-README = Path(gfo.__file__).resolve().parents[1] / "pso" / "learning" / "README.md"
+README = Path(__file__).resolve().parents[1] / "src" / "pso" / "learning" / "README.md"
 
 RUN = {"d": 3, "n_particles": 14, "iterations": 40, "seed": 7}
 COEFFICIENTS = {
@@ -385,16 +385,13 @@ def test_ranked_probability_follows_the_paper() -> None:
 
 
 def test_normal_numbers_equal_the_standard_library() -> None:
-    """The same algorithm as Python's NormalDist, down to the last bits, in the
-    centre and in both tails."""
+    """Bit for bit the same as Python's NormalDist, in the centre and in both tails."""
     uniform = np.random.default_rng(1).random(20_000)
     tails = np.geomspace(1e-300, 0.07, 500)
     probabilities = np.concatenate([uniform, tails, 1.0 - tails[tails > 1e-15]])
-    expected = [NormalDist().inv_cdf(pp) for pp in probabilities]
+    expected = [calc_inv_cdf(float(pp)) for pp in probabilities]
 
-    np.testing.assert_allclose(
-        _pso.standard_normals(list(probabilities)), expected, rtol=1e-14
-    )
+    np.testing.assert_array_equal(_pso.standard_normals(list(probabilities)), expected)
     assert _pso.standard_normals([0.0, 0.5]).tolist() == [-np.inf, 0.0]
 
 
@@ -812,7 +809,7 @@ def test_standard_learning_is_the_default_run() -> None:
         (
             {"learning": gfo.LearningSettings("standard", pc_min=0.1)},
             ValueError,
-            "'standard' does not use pc_min",
+            "'standard' takes no parameters, got pc_min",
         ),
         ({"learning": build_comprehensive(refreshing_gap=-1)}, ValueError, "whole"),
         ({"learning": build_comprehensive(refreshing_gap=2.5)}, ValueError, "whole"),
@@ -851,7 +848,7 @@ def test_standard_learning_is_the_default_run() -> None:
         (
             {"learning": build_dimensional(pc_min=0.1)},
             ValueError,
-            "'dimensional' does not use pc_min",
+            "'dimensional' takes share_trials, got pc_min",
         ),
         ({"learning": gfo.LearningSettings(3)}, TypeError, "must be a name"),
         ({"learning": "comprehensive"}, TypeError, "gfo.LearningSettings"),

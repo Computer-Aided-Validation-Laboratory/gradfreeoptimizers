@@ -24,6 +24,7 @@
  * Related files:
  *  - inertia/inertia.hpp    : inertia weight methods.
  *  - learning/learning.hpp  : which best positions a particle is pulled towards.
+ *  - multi_swarm/multi_swarm.hpp : several swarms that solve one problem together.
  *  - wyrand.hpp             : random numbers.
  *  - pso_diagnostics.hpp    : timings, console output and output files.
  *  - pso_workers.hpp        : the same algorithm on several processes.
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -60,6 +62,7 @@
 #include "inertia/inertia.hpp"
 #include "learning/learning.hpp"
 #include "learning/dimensional.hpp"
+#include "multi_swarm/multi_swarm.hpp"
 #include "distributions.hpp"
 #include "pso_workers_constants.hpp"
 #include "pso_diagnostics.hpp"
@@ -75,7 +78,8 @@
  */
 struct GBSwarmTopology {
     size_t nparticles;  //Number of particles.
-    size_t ndims;       //Number of dimensions of the problem.
+    size_t ndims;       //Number of dimensions that the swarm optimizes.
+    wyrand::ParticleNumbering numbering;  //Which random numbers the particles use.
 
     std::vector<double> owned_memory;  //The block, if owned by this object. Otherwise empty.
     double* memory_start;              //First element of the block.
@@ -91,27 +95,20 @@ struct GBSwarmTopology {
     double& gbest_val;            //Objective value at gbest_pos.
 
     /**
-     * @brief Create a swarm that owns its memory, and initialize it.
-     *
-     * See initialize for the parameters.
-     */
-    GBSwarmTopology(
-        size_t nparticles_,
-        size_t ndims_,
-        unsigned long long seed,
-        double initial_velocity_rate,
-        double max_velocity_rate
-    );
-
-    /**
      * @brief Create a swarm without initializing its values.
      *
      * @param shared_memory Existing block of memory_size(nparticles_, ndims_) doubles. It must
      *                      outlive this object. If nullptr, the swarm allocates its own block.
      */
-    GBSwarmTopology(size_t nparticles_, size_t ndims_, double* shared_memory)
+    GBSwarmTopology(
+        size_t nparticles_,
+        size_t ndims_,
+        const wyrand::ParticleNumbering& numbering_,
+        double* shared_memory
+    )
         : nparticles(nparticles_),
           ndims(ndims_),
+          numbering(numbering_),
           owned_memory(shared_memory ? 0 : memory_size(nparticles_, ndims_)),
           memory_start(shared_memory ? shared_memory : owned_memory.data()),
           //Place the arrays one after another in the block.
@@ -179,18 +176,6 @@ struct GBSwarmTopology {
 
 
 /**
- * @brief How the loop over the particles is executed. Does not affect the results.
- */
-enum class PSOBackend {
-    //One thread. Fastest for cheap objectives, where starting threads costs more than it saves.
-    Serial,
-    //Several OpenMP threads, see PSOSettings::threads. Worthwhile once evaluating the whole swarm
-    //takes clearly longer than starting the threads (tens of microseconds per iteration).
-    CpuParallel,
-};
-
-
-/**
  * @brief Settings of a PSO run.
  *
  * Every field has a default, so only the ones that differ need to be set:
@@ -205,7 +190,7 @@ enum class PSOBackend {
  */
 struct PSOSettings {
     int iterations {100};   //Number of iterations.
-    size_t particles {20};  //Number of particles.
+    size_t particles {20};  //Number of particles. With several swarms, of each swarm.
 
     //Algorithm.
 
@@ -214,6 +199,8 @@ struct PSOSettings {
     //Which best positions a particle is pulled towards (learning/learning.hpp). By default its
     //personal best and the global best.
     LearningSettings learning {};
+    //One swarm, or several that solve the problem together (multi_swarm/multi_swarm.hpp).
+    MultiSwarmSettings multi_swarm {};
     //Cognitive acceleration: strength of the pull towards the position the particle learns from, by
     //default its personal best.
     double acceleration1 {1.49445};
@@ -226,14 +213,13 @@ struct PSOSettings {
     //swarm starts at rest.
     double initial_velocity_rate {0.02};
     unsigned long long seed {42};  //Seed of all random numbers of the run.
-    //If true, ignore the given bounds and search the unit hypercube.
-    bool default_bounds {false};
 
     //Execution.
 
-    PSOBackend backend {PSOBackend::Serial};
-    //Number of threads for CpuParallel. Empty: all available. Setting it for Serial is an error.
-    std::optional<int> threads {};
+    //Number of threads that move the particles, at least 1. Does not affect the results. One thread
+    //is the fastest for cheap objectives. More are worthwhile once evaluating the whole swarm takes
+    //clearly longer than starting the threads (tens of microseconds per iteration).
+    int threads {1};
 
     //Console output.
 
@@ -265,7 +251,7 @@ struct PSOResult {
     double best_val;                   //Objective value at best_pos.
     std::vector<double> loss_history;  //Global best value after each iteration.
     //Inertia weight of each iteration. NaN for iteration 0, which has no velocity update. Empty for
-    //methods that give every particle its own weight.
+    //methods that give every particle or every swarm its own weight.
     std::optional<std::vector<double>> inertia_history;
     long long evaluations {0};   //Number of objective evaluations.
     PSODiagnostics diagnostics;  //Timings of the run.
@@ -288,15 +274,11 @@ namespace pso_detail {
 /**
  * @brief Number of threads for the loop over the particles.
  *
- * @return 1 for the Serial backend and for builds without OpenMP. Otherwise settings.threads, or
- * all available threads if it is empty.
+ * @return settings.threads, or 1 for builds without OpenMP.
  */
 inline int resolve_threads(const PSOSettings& settings){
 #ifdef _OPENMP
-    if(settings.backend == PSOBackend::Serial){
-        return 1;
-    }
-    return settings.threads.value_or(omp_get_max_threads());
+    return settings.threads;
 #else
     (void)settings;
     return 1;
@@ -339,25 +321,27 @@ inline std::vector<BestIntervals> split_intervals(
  * and in whatever order.
  *
  * The numbers are grouped into blocks: block 0 initializes the swarm, and block i + 1 belongs to
- * iteration i. In every block each particle has 2 * ndims consecutive numbers, two per dimension:
+ * iteration i. In every block each particle has 2 * total_ndims consecutive numbers, two per
+ * dimension:
  *      block 0      : initial position, initial velocity
  *      block i + 1  : r1, r2 of the velocity update
+ * A swarm that only optimizes some of the dimensions uses the first 2 * ndims of them.
  *
  * Positions wrap around at 2^64. Extremely long runs can reach positions that are also used for
  * inertia weights or learning methods (from 2^63 on), so some numbers are used twice. Such runs
  * stay reproducible.
  *
- * @param ndims Number of dimensions.
+ * @param numbering Which numbers belong to the swarm of the particle.
  * @param block Block number, see above.
  * @param particle_idx Index of the particle.
  */
 inline std::uint64_t first_draw(
-    size_t ndims,
+    const wyrand::ParticleNumbering& numbering,
     std::uint64_t block,
     size_t particle_idx
 ){
-    //calc_cell gives every pair (block, particle) its own number, so no two pairs overlap.
-    return 2 * static_cast<std::uint64_t>(ndims) * wyrand::calc_cell(block, particle_idx);
+    //Every pair (block, particle) has its own cell, so no two pairs overlap.
+    return 2 * numbering.total_ndims * numbering.get_cell(block, particle_idx);
 }
 
 
@@ -504,7 +488,11 @@ inline void move_particle(
     //Start of this particle's random numbers for this iteration, see first_draw.
     const std::uint64_t start {wyrand::stream_start(settings.seed)};
     const std::uint64_t first {
-        first_draw(ndims, static_cast<std::uint64_t>(iteration) + 1, particle_idx)
+        first_draw(
+            swarm_state.numbering,
+            static_cast<std::uint64_t>(iteration) + 1,
+            particle_idx
+        )
     };
 
     for(size_t d = 0; d < ndims; ++d){
@@ -725,8 +713,9 @@ inline void include_personal_best(
  * @param successes Counter of particles that improved their personal best. Only updated if the
  * inertia method uses it.
  * @param intervals Intervals of the personal bests. Only updated if the learning method uses them.
+ * @return Whether the value is better than the personal best. False for NaN.
  */
-inline void record_evaluation(
+inline bool record_evaluation(
     GBSwarmTopology& swarm_state,
     InertiaState& inertia_state,
     LearningState& learning_state,
@@ -746,10 +735,12 @@ inline void record_evaluation(
     if(learning_state.uses_intervals){
         include_personal_best(intervals, swarm_state, particle_idx, f_val);
     }
-    if(!learning_state.reads_other_bests){
-        const bool improved {update_personal_best(swarm_state, particle_idx, f_val)};
-        learning_state.record_result(particle_idx, improved);
+    if(learning_state.reads_other_bests){
+        return f_val < swarm_state.pbest_val[particle_idx];
     }
+    const bool improved {update_personal_best(swarm_state, particle_idx, f_val)};
+    learning_state.record_result(particle_idx, improved);
+    return improved;
 }
 
 /**
@@ -878,25 +869,593 @@ inline LearnInput get_learn_input(
     };
 }
 
+//SWARMS OF A RUN. Usually there is only one. With a multi-swarm method there are several, which
+//take turns or move at the same time (multi_swarm/multi_swarm.hpp).
+
 /**
- * @brief Check the settings and bounds of a run, and determine the bounds to search in.
+ * @brief Everything that determines the swarms of a run, with all defaults filled in. Contains only
+ * plain values, so that it can be stored in memory shared between processes.
+ */
+struct SwarmSetup {
+    size_t nparticles;  //Number of particles of every swarm.
+    size_t ndims;       //Number of dimensions of the problem.
+    int iterations;
+    InertiaParameters inertia;
+    LearningParameters learning;
+    MultiSwarmParameters multi_swarm;
+};
+
+/**
+ * @throws std::invalid_argument if a parameter of a method is invalid.
+ */
+inline SwarmSetup resolve_setup(const PSOSettings& settings, size_t ndims){
+    return {
+        settings.particles,
+        ndims,
+        settings.iterations,
+        resolve_inertia(settings.inertia),
+        resolve_learning(settings.learning),
+        resolve_multi_swarm(settings.multi_swarm, ndims)
+    };
+}
+
+/**
+ * @brief One swarm of a run, with its own inertia weights and learning data.
  *
- * The parameters of the inertia and learning methods are checked separately, by resolve_inertia and
- * resolve_learning.
+ * The values are stored in one block of memory_size doubles provided by the caller, or in memory
+ * owned by the members.
+ */
+struct SubSwarm {
+    SwarmPart part;
+    std::vector<double> lo;  //Lower bounds of its dimensions, in physical coordinates.
+    std::vector<double> hi;  //Upper bounds of its dimensions, in physical coordinates.
+    GBSwarmTopology swarm_state;
+    InertiaState inertia_state;
+    LearningState learning_state;
+    std::vector<double> owned_intervals;  //Memory of the intervals, if owned by this object.
+    //Intervals of the personal bests, one object per thread or worker. Without memory if the
+    //learning method does not use them.
+    std::vector<BestIntervals> intervals;
+
+    /**
+     * @brief Set up the swarm without initializing its values, see initialize_swarms.
+     *
+     * @param search_lo Lower bounds of all dimensions of the problem.
+     * @param search_hi Upper bounds of all dimensions of the problem.
+     * @param nintervals Number of threads or workers that need their own intervals.
+     * @param shared_memory Existing block of memory_size doubles. It must outlive this object. If
+     *                      nullptr, the swarm allocates its own memory.
+     */
+    SubSwarm(
+        const SwarmSetup& setup,
+        const SwarmPart& part_,
+        const std::vector<double>& search_lo,
+        const std::vector<double>& search_hi,
+        size_t nintervals,
+        double* shared_memory
+    )
+        : part(part_),
+          lo(&search_lo[part_.first_dim], &search_lo[part_.first_dim] + part_.ndims),
+          hi(&search_hi[part_.first_dim], &search_hi[part_.first_dim] + part_.ndims),
+          swarm_state(
+              setup.nparticles,
+              part_.ndims,
+              {setup.ndims, part_.first_particle},
+              shared_memory
+          ),
+          inertia_state(
+              setup.inertia,
+              setup.nparticles,
+              setup.iterations,
+              shared_memory ? shared_memory + inertia_offset(setup, part_) : nullptr
+          ),
+          learning_state(
+              setup.learning,
+              setup.nparticles,
+              part_.ndims,
+              {setup.ndims, part_.first_particle},
+              shared_memory ? shared_memory + learning_offset(setup, part_) : nullptr
+          ),
+          intervals(nintervals){
+
+        if(learning_state.uses_intervals){
+            double* memory {shared_memory + intervals_offset(setup, part)};
+            if(!shared_memory){
+                owned_intervals.resize(nintervals * BestIntervals::memory_size(part.ndims));
+                memory = owned_intervals.data();
+            }
+            intervals = split_intervals(memory, nintervals, part.ndims);
+        }
+    }
+
+    //Position of each part in the block. The swarm comes first.
+    static size_t inertia_offset(const SwarmSetup& setup, const SwarmPart& part){
+        return GBSwarmTopology::memory_size(setup.nparticles, part.ndims);
+    }
+    static size_t learning_offset(const SwarmSetup& setup, const SwarmPart& part){
+        return inertia_offset(setup, part)
+            + InertiaState::memory_size(setup.inertia, setup.nparticles, setup.iterations);
+    }
+    static size_t intervals_offset(const SwarmSetup& setup, const SwarmPart& part){
+        return learning_offset(setup, part)
+            + LearningState::memory_size(setup.learning, setup.nparticles, part.ndims);
+    }
+
+    /**
+     * @brief Number of doubles needed in shared memory.
+     */
+    static size_t memory_size(const SwarmSetup& setup, const SwarmPart& part, size_t nintervals){
+        const bool uses_intervals {get_learning_info(setup.learning.method).uses_intervals};
+        return intervals_offset(setup, part)
+            + (uses_intervals ? nintervals * BestIntervals::memory_size(part.ndims) : 0);
+    }
+};
+
+/**
+ * @brief Number of doubles needed in shared memory by all swarms of a run.
+ */
+inline size_t count_swarm_doubles(const SwarmSetup& setup, size_t nintervals){
+    size_t doubles {0};
+    for(const SwarmPart& part :
+        split_dimensions(setup.multi_swarm, setup.ndims, setup.nparticles)){
+        doubles += SubSwarm::memory_size(setup, part, nintervals);
+    }
+    return doubles;
+}
+
+/**
+ * @brief Set up all swarms of a run, in the order in which they take turns.
  *
- * @param lo Lower bounds given by the user (ndims values, ignored with default_bounds).
- * @param hi Upper bounds given by the user (ndims values, ignored with default_bounds).
- * @param search_lo Output: lower bounds of the search.
- * @param search_hi Output: upper bounds of the search.
+ * @param shared_memory Existing block of count_swarm_doubles doubles, or nullptr. See SubSwarm for
+ *                      the other parameters.
+ * @return A deque, because swarms cannot be moved in memory, which a vector would need.
+ */
+inline std::deque<SubSwarm> build_swarms(
+    const SwarmSetup& setup,
+    const std::vector<double>& search_lo,
+    const std::vector<double>& search_hi,
+    size_t nintervals,
+    double* shared_memory
+){
+    std::deque<SubSwarm> swarms;
+    for(const SwarmPart& part :
+        split_dimensions(setup.multi_swarm, setup.ndims, setup.nparticles)){
+        swarms.emplace_back(setup, part, search_lo, search_hi, nintervals, shared_memory);
+        if(shared_memory){
+            shared_memory += SubSwarm::memory_size(setup, part, nintervals);
+        }
+    }
+    return swarms;
+}
+
+/**
+ * @brief Draw the initial swarms, and reset all bests, weights and learning data.
+ *
+ * The first context consists of the initial position of the first particle of every part swarm.
+ */
+inline void initialize_swarms(
+    std::deque<SubSwarm>& swarms,
+    SwarmContext& context,
+    const PSOSettings& settings
+){
+    for(SubSwarm& swarm : swarms){
+        swarm.swarm_state.initialize(
+            settings.seed,
+            settings.initial_velocity_rate,
+            settings.max_velocity_rate
+        );
+        swarm.inertia_state.initialize(settings.seed);
+        swarm.learning_state.initialize();
+        for(BestIntervals& part : swarm.intervals){
+            part.reset();
+        }
+        if(swarm.part.needs_context){
+            //The global best of a part swarm is always its part of the context.
+            const double* first_position {swarm.swarm_state.x(0)};
+            std::copy(
+                first_position,
+                first_position + swarm.part.ndims,
+                swarm.swarm_state.gbest_pos.begin()
+            );
+            context.replace_part(swarm.part, first_position, swarm.lo, swarm.hi);
+        }
+    }
+    if(!context.value.empty()){
+        context.value[0] = std::numeric_limits<double>::infinity();
+        std::fill(
+            context.overwritten_particle.begin(),
+            context.overwritten_particle.end(),
+            NO_PARTICLE
+        );
+    }
+}
+
+
+//TURNS. In every iteration, all swarms take one turn.
+
+/**
+ * @brief The swarms that move at the same time: one, or all swarms with parallel_swarms.
+ *
+ * Their particles are numbered from 0 to nswarms * nparticles - 1, one swarm after the other.
+ */
+struct Turn {
+    size_t first_swarm;  //Index of its first swarm.
+    size_t nswarms;
+    SubSwarm* first;     //Its first swarm. If it is the only one, no particle has to look it up.
+};
+
+/**
+ * @param first_swarm Index of the first swarm of the turn.
+ */
+inline Turn make_turn(std::deque<SubSwarm>& swarms, size_t first_swarm, size_t nswarms){
+    return {first_swarm, nswarms, &swarms[first_swarm]};
+}
+
+/**
+ * @brief A particle of a turn: its swarm, the index of this swarm, and its own index in the swarm.
+ */
+struct TurnParticle {
+    SubSwarm* swarm;
+    size_t swarm_idx;
+    size_t particle_idx;
+};
+
+/**
+ * @brief Find a particle of a turn by its number.
+ */
+inline TurnParticle find_particle(
+    std::deque<SubSwarm>& swarms,
+    const Turn& turn,
+    size_t nparticles,
+    size_t number
+){
+    if(turn.nswarms == 1){
+        return {turn.first, turn.first_swarm, number};
+    }
+    const size_t swarm_idx {turn.first_swarm + number / nparticles};
+    return {&swarms[swarm_idx], swarm_idx, number % nparticles};
+}
+
+
+//EXCHANGE between the part swarms and the full swarm, see multi_swarm/multi_swarm.hpp.
+
+/**
+ * @brief The best point of the other side: the context for the full swarm, and the part of the full
+ * swarm's global best for a part swarm. The value is +infinity if there is nothing to exchange.
+ */
+inline ReportedBest get_exchanged_best(
+    const std::deque<SubSwarm>& swarms,
+    const SwarmContext& context,
+    const SwarmPart& part
+){
+    const SubSwarm& last {swarms.back()};
+    const bool has_exchange {!context.value.empty() && !last.part.needs_context};
+    if(!has_exchange){
+        return {std::numeric_limits<double>::infinity(), nullptr};
+    }
+    if(part.needs_context){
+        return {last.swarm_state.gbest_val, &last.swarm_state.gbest_pos[part.first_dim]};
+    }
+    return {context.value[0], context.position.data()};
+}
+
+/**
+ * @brief Choose the particle of a swarm that is overwritten: a random one of the first half, but
+ * none whose personal best is the global best.
+ *
+ * @param uniform Random number on [0, 1).
+ * @return Index of the particle, or NO_PARTICLE if none is left.
+ */
+inline size_t choose_overwritten_particle(const GBSwarmTopology& swarm_state, double uniform){
+    const size_t ndims {swarm_state.ndims};
+    auto is_best = [&](size_t particle_idx){
+        const double* pbest {&swarm_state.pbest_pos[particle_idx * ndims]};
+        return std::equal(pbest, pbest + ndims, swarm_state.gbest_pos.begin());
+    };
+
+    const size_t half {swarm_state.nparticles / 2};
+    size_t candidates {0};
+    for(size_t particle_idx = 0; particle_idx < half; ++particle_idx){
+        candidates += is_best(particle_idx) ? 0 : 1;
+    }
+
+    //Every candidate has the same probability.
+    size_t place {static_cast<size_t>(uniform * static_cast<double>(candidates))};
+    for(size_t particle_idx = 0; particle_idx < half; ++particle_idx){
+        if(is_best(particle_idx)){
+            continue;
+        }
+        if(place == 0){
+            return particle_idx;
+        }
+        --place;
+    }
+    return NO_PARTICLE;
+}
+
+/**
+ * @brief Prepare a turn. Called from one thread, before the particles move.
+ *
+ * Another swarm may have improved the context since the last turn of a swarm. The global best of a
+ * part swarm is its part of the context, so it has the same value. The values of the personal bests
+ * are not updated: they belong to the context of their evaluation.
+ */
+inline void start_turn(
+    std::deque<SubSwarm>& swarms,
+    const Turn& turn,
+    SwarmContext& context,
+    int iteration,
+    unsigned long long seed
+){
+    if(context.value.empty()){
+        return;
+    }
+    for(size_t k = 0; k < turn.nswarms; ++k){
+        const size_t swarm_idx {turn.first_swarm + k};
+        SubSwarm& swarm {swarms[swarm_idx]};
+        if(swarm.part.needs_context){
+            swarm.swarm_state.gbest_val = context.value[0];
+        }
+
+        context.overwritten_particle[swarm_idx] = NO_PARTICLE;
+        const double exchanged_val {get_exchanged_best(swarms, context, swarm.part).value};
+        if(exchanged_val < std::numeric_limits<double>::infinity()){
+            context.overwritten_particle[swarm_idx] = choose_overwritten_particle(
+                swarm.swarm_state,
+                draw_exchange(wyrand::stream_start(seed), iteration, swarm_idx, swarms.size())
+            );
+        }
+    }
+}
+
+/**
+ * @brief Update the context from the global bests of the part swarms of a turn.
+ *
+ * If several swarms have improved the context, their values belong to different points, and nobody
+ * has evaluated their new parts together. So the combined point is evaluated. If it is not better
+ * than the best single improvement, only the latter is used. So the context never gets worse.
+ *
+ * @param evaluate_point Objective: double f(const double* point), in physical coordinates.
+ * @return Number of evaluations: 0 or 1.
+ */
+template <typename EvaluatePoint>
+size_t update_context(
+    std::deque<SubSwarm>& swarms,
+    const Turn& turn,
+    SwarmContext& context,
+    EvaluatePoint& evaluate_point
+){
+    //Part swarms that are better than the context, and the best of them (on a tie the first one).
+    size_t improved {0};
+    const SubSwarm* best {nullptr};
+    for(size_t k = 0; k < turn.nswarms; ++k){
+        const SubSwarm& swarm {swarms[turn.first_swarm + k]};
+        const double value {swarm.swarm_state.gbest_val};
+        if(!swarm.part.needs_context || !(value < context.value[0])){
+            continue;
+        }
+        ++improved;
+        if(!best || value < best->swarm_state.gbest_val){
+            best = &swarm;
+        }
+    }
+    if(improved == 0){
+        return 0;
+    }
+
+    auto use_part_of = [&](const SubSwarm& swarm){
+        context.replace_part(
+            swarm.part,
+            swarm.swarm_state.gbest_pos.data(),
+            swarm.lo,
+            swarm.hi
+        );
+    };
+    const double old_value {context.value[0]};
+    context.value[0] = best->swarm_state.gbest_val;
+    if(improved == 1){
+        use_part_of(*best);
+    }
+    else{
+        const std::vector<double> old_position(context.position.begin(), context.position.end());
+        const std::vector<double> old_physical(context.physical.begin(), context.physical.end());
+        for(size_t k = 0; k < turn.nswarms; ++k){
+            const SubSwarm& swarm {swarms[turn.first_swarm + k]};
+            if(swarm.part.needs_context && swarm.swarm_state.gbest_val < old_value){
+                use_part_of(swarm);
+            }
+        }
+        const double combined_val {
+            evaluate_point(static_cast<const double*>(context.physical.data()))
+        };
+        if(combined_val < context.value[0]){
+            context.value[0] = combined_val;
+        }
+        else{
+            std::copy(old_position.begin(), old_position.end(), context.position.begin());
+            std::copy(old_physical.begin(), old_physical.end(), context.physical.begin());
+            use_part_of(*best);
+        }
+    }
+
+    //The global best of every part swarm is its part of the context, also if it was not used.
+    for(size_t k = 0; k < turn.nswarms; ++k){
+        SubSwarm& swarm {swarms[turn.first_swarm + k]};
+        if(!swarm.part.needs_context){
+            continue;
+        }
+        const double* position {&context.position[swarm.part.first_dim]};
+        std::copy(
+            position,
+            position + swarm.part.ndims,
+            swarm.swarm_state.gbest_pos.begin()
+        );
+        swarm.swarm_state.gbest_val = context.value[0];
+    }
+    return improved > 1 ? 1 : 0;
+}
+
+/**
+ * @brief Finish a turn. Called from one thread, after all personal bests and global bests of its
+ * swarms have been updated.
+ *
+ * @param successes For every swarm of the turn, the number of particles that improved, if the
+ *                  inertia method uses it.
+ * @param evaluate_point See update_context. Only called if several swarms move at the same time.
+ * @return Number of evaluations.
+ */
+template <typename EvaluatePoint>
+size_t finish_turn(
+    std::deque<SubSwarm>& swarms,
+    const Turn& turn,
+    SwarmContext& context,
+    int iteration,
+    std::span<const size_t> successes,
+    EvaluatePoint& evaluate_point
+){
+    for(size_t k = 0; k < turn.nswarms; ++k){
+        SubSwarm& swarm {swarms[turn.first_swarm + k]};
+        if(swarm.learning_state.uses_trials){
+            finish_trials(swarm.swarm_state, swarm.learning_state);
+        }
+    }
+    size_t evaluations {0};
+    if(!context.value.empty()){
+        evaluations = update_context(swarms, turn, context, evaluate_point);
+    }
+    for(size_t k = 0; k < turn.nswarms; ++k){
+        SubSwarm& swarm {swarms[turn.first_swarm + k]};
+        swarm.inertia_state.finish_iteration(
+            iteration,
+            swarm.swarm_state.pbest_val,
+            swarm.swarm_state.gbest_val,
+            successes[k]
+        );
+    }
+    return evaluations;
+}
+
+/**
+ * @brief The best point of all swarms so far, for the result and the console. Called from one
+ * thread, after finish_turn.
+ */
+inline ReportedBest get_best_of_run(
+    const std::deque<SubSwarm>& swarms,
+    const SwarmContext& context
+){
+    //The full swarm, if there is one, is the last.
+    const SubSwarm& last {swarms.back()};
+    const ReportedBest best_of_last {get_reported_best(last.swarm_state, last.learning_state)};
+    if(context.value.empty()){
+        return best_of_last;
+    }
+    if(!last.part.needs_context && best_of_last.value < context.value[0]){
+        return best_of_last;
+    }
+    return {context.value[0], context.position.data()};
+}
+
+/**
+ * @brief Inertia weight of every iteration, if it is the same for all particles of the run.
+ */
+inline std::optional<std::vector<double>> collect_inertia_history(
+    const std::deque<SubSwarm>& swarms
+){
+    const InertiaState& inertia_state {swarms.front().inertia_state};
+    if(swarms.size() > 1 && is_adaptive(inertia_state.parameters.method)){
+        return std::nullopt;
+    }
+    return inertia_state.collect_history();
+}
+
+
+//POINTS FOR THE OBJECTIVE. They always have all dimensions of the problem.
+
+/**
+ * @brief Move one particle and write the point to evaluate.
+ *
+ * Only this particle's data is modified, so different particles can be moved at the same time.
+ *
+ * @param particle The particle to move, see find_particle.
+ * @param point Output: the point in physical coordinates, with all dimensions of the problem.
+ */
+inline void advance_particle(
+    const std::deque<SubSwarm>& swarms,
+    const TurnParticle& particle,
+    const SwarmContext& context,
+    int iteration,
+    const PSOSettings& settings,
+    double* point
+){
+    SubSwarm& swarm {*particle.swarm};
+    const size_t particle_idx {particle.particle_idx};
+    if(swarm.part.needs_context){
+        std::copy(context.physical.begin(), context.physical.end(), point);
+    }
+    double* xphys {point + swarm.part.first_dim};
+    update_particle(
+        swarm.swarm_state,
+        swarm.learning_state,
+        particle_idx,
+        iteration,
+        swarm.inertia_state.get_inertia_weight(particle_idx, iteration),
+        settings,
+        swarm.lo,
+        swarm.hi,
+        xphys
+    );
+
+    //The exchange comes after the move, so that the exchanged position itself is evaluated. The
+    //particle keeps its velocity.
+    if(!context.overwritten_particle.empty()
+       && particle_idx == context.overwritten_particle[particle.swarm_idx]){
+        const double* exchanged {get_exchanged_best(swarms, context, swarm.part).position};
+        double* pos {swarm.swarm_state.x(particle_idx)};
+        for(size_t d = 0; d < swarm.part.ndims; ++d){
+            pos[d] = exchanged[d];
+            xphys[d] = swarm.lo[d] + pos[d] * (swarm.hi[d] - swarm.lo[d]);
+        }
+    }
+}
+
+/**
+ * @brief Complete several positions of a part swarm to points with all dimensions.
+ *
+ * @param positions n positions in physical coordinates (row-major, n x part.ndims).
+ * @param points Output: n points (row-major, n x dimensions of the problem).
+ */
+inline void complete_points(
+    const SwarmPart& part,
+    const SwarmContext& context,
+    const double* positions,
+    size_t n,
+    double* points
+){
+    const size_t total_ndims {context.physical.size()};
+    for(size_t k = 0; k < n; ++k){
+        double* point {points + k * total_ndims};
+        const double* position {positions + k * part.ndims};
+        std::copy(context.physical.begin(), context.physical.end(), point);
+        std::copy(position, position + part.ndims, point + part.first_dim);
+    }
+}
+
+
+/**
+ * @brief Check the settings and bounds of a run.
+ *
+ * The parameters of the inertia, learning and multi-swarm methods are checked separately, by
+ * resolve_setup.
+ *
+ * @param lo Lower bounds in physical coordinates. Must have ndims values.
+ * @param hi Upper bounds in physical coordinates. Must have ndims values.
  * @throws std::invalid_argument if a setting or bound is invalid.
  */
-inline void validate_and_build_bounds(
+inline void validate_run(
     size_t ndims,
     const std::vector<double>& lo,
     const std::vector<double>& hi,
-    const PSOSettings& settings,
-    std::vector<double>& search_lo,
-    std::vector<double>& search_hi
+    const PSOSettings& settings
 ){
 
     //General settings.
@@ -913,11 +1472,8 @@ inline void validate_and_build_bounds(
     if(!(settings.initial_velocity_rate >= 0.0)){
         throw std::invalid_argument("initial_velocity_rate must not be negative!");
     }
-    if(settings.backend == PSOBackend::Serial && settings.threads){
-        throw std::invalid_argument("threads only applies to the CpuParallel backend!");
-    }
-    if(settings.threads && *settings.threads < 1){
-        throw std::invalid_argument("threads must be at least 1 (leave it empty for all cores)!");
+    if(settings.threads < 1){
+        throw std::invalid_argument("threads must be at least 1!");
     }
     if(settings.verbose_interval < 1){
         throw std::invalid_argument("verbose_interval must be at least 1!");
@@ -945,41 +1501,387 @@ inline void validate_and_build_bounds(
         );
     }
 
-    //Bounds: the unit hypercube, unless the user's bounds are used.
-    search_lo.assign(ndims, 0.0);
-    search_hi.assign(ndims, 1.0);
-    if(!settings.default_bounds){
-        if(lo.size() != ndims || hi.size() != ndims){
-            throw std::invalid_argument("Lower bound and upper bound arrays must have d entries");
-        }
-
-        for(size_t d = 0; d < ndims; ++d){
-            if(!std::isfinite(lo[d]) || !std::isfinite(hi[d])){
-                throw std::invalid_argument("Bounds must be finite numbers!");
-            }
-            if(!(lo[d] < hi[d])){
-                throw std::invalid_argument(
-                    "Need the lower bound to be smaller than the higher bound!"
-                );
-            }
-        }
-        search_lo = lo;
-        search_hi = hi;
+    //Requirements of the multi-swarm method.
+    const MultiSwarmMethodInfo& multi_swarm {get_multi_swarm_info(settings.multi_swarm.method)};
+    if(settings.particles < multi_swarm.min_particles){
+        throw std::invalid_argument(
+            "Multi-swarm method '" + multi_swarm.name + "' needs at least "
+            + std::to_string(multi_swarm.min_particles) + " particles per swarm!"
+        );
     }
+    //A trial that is not shared would only be a part of a point, without the context it was
+    //evaluated in.
+    const bool keeps_trials {
+        settings.learning.method == LearningMethod::Dimensional
+        && settings.learning.share_trials.value_or(1.0) == 0.0
+    };
+    if(multi_swarm.has_parts && keeps_trials){
+        throw std::invalid_argument(
+            "Multi-swarm method '" + multi_swarm.name + "' does not support share_trials=off!"
+        );
+    }
+
+    //Bounds.
+    if(lo.size() != ndims || hi.size() != ndims){
+        throw std::invalid_argument("Lower bound and upper bound arrays must have d entries");
+    }
+    for(size_t d = 0; d < ndims; ++d){
+        if(!std::isfinite(lo[d]) || !std::isfinite(hi[d])){
+            throw std::invalid_argument("Bounds must be finite numbers!");
+        }
+        if(!(lo[d] < hi[d])){
+            throw std::invalid_argument(
+                "Need the lower bound to be smaller than the higher bound!"
+            );
+        }
+    }
+}
+
+
+/**
+ * @brief Memory that run_engine reuses in every turn.
+ */
+struct EngineBuffers {
+    //Points in physical coordinates (row-major, particles of a turn x dimensions of the problem),
+    //and their objective values.
+    std::vector<double> points;
+    std::vector<double> fvals;
+    //Trial positions of part swarms, before they are completed. Only used by learning methods with
+    //trials.
+    std::vector<double> trial_positions;
+    //Learners of every thread, only used by learning methods with trials.
+    std::vector<LearnerList> learner_lists;
+    //For every swarm of a turn: particles that improved, if the inertia method uses this number.
+    std::vector<size_t> successes;
+};
+
+
+/**
+ * @brief The learn step of a turn, for learning methods with trials (LearningState::uses_trials).
+ *
+ * @param times The times of the objective are added.
+ * @return Number of evaluations.
+ *
+ * See run_engine for the template parameters and the objective.
+ */
+template <bool Batch, typename Objective>
+size_t run_learn_step(
+    Objective& objective,
+    std::deque<SubSwarm>& swarms,
+    const Turn& turn,
+    const SwarmContext& context,
+    bool print_diagnostics,
+    int threads,
+    EngineBuffers& buffers,
+    IterationTimes& times
+){
+
+    const size_t nparticles {swarms.front().swarm_state.nparticles};
+    //The first swarm has the most dimensions of all part swarms.
+    const size_t max_part_ndims {swarms.front().part.ndims};
+    const size_t turn_particles {turn.nswarms * nparticles};
+    const size_t total_ndims {buffers.points.size() / turn_particles};
+    std::vector<double>& points {buffers.points};
+    size_t trials {0};
+
+    if constexpr(!Batch){
+        double objective_s {0.0};
+        //Every particle is a group of its own. Only some particles learn, and one that does takes
+        //much longer, so free threads take the next particle (dynamic scheduling).
+        #pragma omp parallel for schedule(dynamic) num_threads(threads) if(threads > 1) \
+            reduction(+:trials, objective_s)
+        for(size_t k = 0; k < turn_particles; ++k){
+            const TurnParticle particle {find_particle(swarms, turn, nparticles, k)};
+            SubSwarm& swarm {*particle.swarm};
+            const bool needs_context {swarm.part.needs_context};
+            double value {0.0};  //Value of the current trial.
+            double* point {&points[k * total_ndims]};
+            //A full swarm writes its trials directly to the points.
+            double* position {
+                needs_context ? &buffers.trial_positions[k * max_part_ndims] : point
+            };
+            auto evaluate = [&](
+                const double* X,
+                size_t n,  //Always 1.
+                size_t /*dim*/,
+                double* values
+            ){
+                if(needs_context){
+                    complete_points(swarm.part, context, X, n, point);
+                }
+                if(!print_diagnostics){
+                    values[0] = objective(static_cast<const double*>(point), total_ndims);
+                    return true;
+                }
+                const auto t0 {Clock::now()};
+                values[0] = objective(static_cast<const double*>(point), total_ndims);
+                objective_s += seconds_between(t0, Clock::now());
+                return true;
+            };
+            trials += learn_dimensions(
+                swarm.learning_state,
+                get_learn_input(swarm.swarm_state, swarm.lo, swarm.hi),
+                particle.particle_idx,
+                1,
+                evaluate,
+                position,
+                &value,
+                buffers.learner_lists[get_thread_index()]
+            );
+        }
+        times.objective_s += objective_s;
+    }
+    else{
+        //Every swarm is one group.
+        for(size_t k = 0; k < turn.nswarms; ++k){
+            SubSwarm& swarm {swarms[turn.first_swarm + k]};
+            const bool needs_context {swarm.part.needs_context};
+            auto evaluate = [&](
+                const double* X,
+                size_t n,
+                size_t /*dim*/,
+                double* values
+            ){
+                if(needs_context){
+                    complete_points(swarm.part, context, X, n, points.data());
+                }
+                const auto t0 {Clock::now()};
+                const double inner {
+                    objective(static_cast<const double*>(points.data()), n, total_ndims, values)
+                };
+                const double call_s {seconds_between(t0, Clock::now())};
+                times.evaluate_s += call_s;
+                times.objective_s += inner >= 0.0 ? inner : call_s;
+                return true;
+            };
+            trials += learn_dimensions(
+                swarm.learning_state,
+                get_learn_input(swarm.swarm_state, swarm.lo, swarm.hi),
+                0,
+                nparticles,
+                evaluate,
+                needs_context ? buffers.trial_positions.data() : points.data(),
+                buffers.fvals.data(),
+                buffers.learner_lists[0]
+            );
+        }
+    }
+    return trials;
+}
+
+
+/**
+ * @brief One turn of an iteration:
+ *  1. Move and evaluate all particles of its swarms. Learning methods with trials do their learn
+ *     step before.
+ *  2. On one thread: update the bests, the context and the inertia weights.
+ *
+ * @param turn The swarms that move: one, or all of them with parallel_swarms.
+ * @param times The times of this turn are added.
+ * @return Number of evaluations.
+ *
+ * See run_engine for the template parameters and the objective.
+ */
+template <bool Batch, typename Objective>
+size_t run_turn(
+    Objective& objective,
+    std::deque<SubSwarm>& swarms,
+    const Turn& turn,
+    SwarmContext& context,
+    int iteration,
+    const PSOSettings& settings,
+    int threads,
+    EngineBuffers& buffers,
+    IterationTimes& times
+){
+
+    const auto turn_start {Clock::now()};
+    start_turn(swarms, turn, context, iteration, settings.seed);
+
+    const size_t nparticles {settings.particles};
+    const size_t turn_particles {turn.nswarms * nparticles};
+    const size_t total_ndims {buffers.points.size() / turn_particles};
+    const bool print_diagnostics {settings.diagnostics};
+    std::vector<double>& points {buffers.points};
+    std::vector<double>& fvals {buffers.fvals};
+    std::fill(buffers.successes.begin(), buffers.successes.end(), 0);
+    size_t* successes {buffers.successes.data()};
+
+    //Learn step, once there are personal bests.
+    size_t evaluations {0};
+    const double evaluate_s_before {times.evaluate_s};
+    if(swarms.front().learning_state.uses_trials && iteration > 0){
+        evaluations += run_learn_step<Batch>(
+            objective,
+            swarms,
+            turn,
+            context,
+            print_diagnostics,
+            threads,
+            buffers,
+            times
+        );
+    }
+
+    //Update the bests of one particle after its evaluation.
+    auto record = [&](
+        const TurnParticle& particle,
+        double f_val,
+        size_t& swarm_successes,
+        size_t thread
+    ){
+        SubSwarm& swarm {*particle.swarm};
+        record_evaluation(
+            swarm.swarm_state,
+            swarm.inertia_state,
+            swarm.learning_state,
+            particle.particle_idx,
+            f_val,
+            swarm_successes,
+            swarm.intervals[thread]
+        );
+    };
+
+    Clock::time_point evaluated;  //When the last particle was evaluated.
+    if constexpr(!Batch){
+        //Move and evaluate the particles. With static scheduling each thread gets one block of
+        //consecutive particles, so threads rarely write to the same cache line. The branch with
+        //diagnostics does the same work and also measures the time of each step.
+        //
+        //reduction gives each thread its own copy of the counters and adds them up at the end.
+        //if(threads > 1) avoids the cost of starting OpenMP for serial runs.
+        double update_acc {0.0}, objective_acc {0.0};
+        #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1) \
+            reduction(+:update_acc, objective_acc, successes[:turn.nswarms])
+        for(size_t k = 0; k < turn_particles; ++k){
+            const TurnParticle particle {find_particle(swarms, turn, nparticles, k)};
+            size_t& swarm_successes {successes[particle.swarm_idx - turn.first_swarm]};
+            double* point {&points[k * total_ndims]};
+            if(print_diagnostics){
+                //t0 to t1: move, t1 to t2: objective, after t2: personal best.
+                const auto t0 {Clock::now()};
+                advance_particle(swarms, particle, context, iteration, settings, point);
+                const auto t1 {Clock::now()};
+                const double f_val {objective(static_cast<const double*>(point), total_ndims)};
+                const auto t2 {Clock::now()};
+                fvals[k] = f_val;
+                record(particle, f_val, swarm_successes, get_thread_index());
+                update_acc += seconds_between(t0, t1) + seconds_between(t2, Clock::now());
+                objective_acc += seconds_between(t1, t2);
+            }
+            else{
+                advance_particle(swarms, particle, context, iteration, settings, point);
+                const double f_val {objective(static_cast<const double*>(point), total_ndims)};
+                fvals[k] = f_val;
+                record(particle, f_val, swarm_successes, get_thread_index());
+            }
+        }
+        evaluated = Clock::now();
+        times.swarm_s += seconds_between(turn_start, evaluated);
+        times.update_s += update_acc;
+        times.objective_s += objective_acc;
+    }
+    else{
+        //Move all particles, then evaluate them in one call.
+        #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
+        for(size_t k = 0; k < turn_particles; ++k){
+            advance_particle(
+                swarms,
+                find_particle(swarms, turn, nparticles, k),
+                context,
+                iteration,
+                settings,
+                &points[k * total_ndims]
+            );
+        }
+        const auto t_moved {Clock::now()};
+        const double learn_evaluate_s {times.evaluate_s - evaluate_s_before};
+        const double move_s {seconds_between(turn_start, t_moved) - learn_evaluate_s};
+        times.swarm_s += move_s;
+        times.update_s += move_s;
+
+        const double inner {
+            objective(
+                static_cast<const double*>(points.data()),
+                turn_particles,
+                total_ndims,
+                fvals.data()
+            )
+        };
+        evaluated = Clock::now();
+        const double call_s {seconds_between(t_moved, evaluated)};
+        times.evaluate_s += call_s;
+        //Without a measurement from the objective, use the duration of the whole call.
+        times.objective_s += inner >= 0.0 ? inner : call_s;
+
+        //Serial: comparing and copying is cheap next to a batch objective.
+        for(size_t k = 0; k < turn_particles; ++k){
+            const TurnParticle particle {find_particle(swarms, turn, nparticles, k)};
+            record(particle, fvals[k], successes[particle.swarm_idx - turn.first_swarm], 0);
+        }
+    }
+    evaluations += turn_particles;
+
+    //Update the bests, then the context and the inertia weights of the next iteration. Unless
+    //reads_other_bests is set, record_evaluation has already updated the personal bests.
+    for(size_t k = 0; k < turn.nswarms; ++k){
+        SubSwarm& swarm {swarms[turn.first_swarm + k]};
+        if(swarm.learning_state.reads_other_bests){
+            update_personal_bests(
+                swarm.swarm_state,
+                swarm.learning_state,
+                {&fvals[k * nparticles], nparticles}
+            );
+        }
+        if(swarm.learning_state.uses_intervals){
+            finish_intervals(
+                swarm.learning_state,
+                swarm.intervals,
+                swarm.lo.data(),
+                swarm.hi.data()
+            );
+        }
+        update_global_best(swarm.swarm_state);
+    }
+
+    //Parallel swarms: the evaluation of the combined point.
+    double combined_s {0.0};
+    auto evaluate_point = [&](const double* point){
+        const auto t0 {Clock::now()};
+        double value {0.0};
+        if constexpr(Batch){
+            objective(point, 1, total_ndims, &value);
+        }
+        else{
+            value = objective(point, total_ndims);
+        }
+        combined_s += seconds_between(t0, Clock::now());
+        return value;
+    };
+    evaluations += finish_turn(
+        swarms,
+        turn,
+        context,
+        iteration,
+        buffers.successes,
+        evaluate_point
+    );
+    (Batch ? times.evaluate_s : times.swarm_s) += combined_s;
+    times.objective_s += combined_s;
+    times.best_s += seconds_between(evaluated, Clock::now()) - combined_s;
+    return evaluations;
 }
 
 
 /**
  * @brief The optimization loop behind run_pso and run_pso_batch.
  *
- * Every iteration has two parts:
- *  1. Move and evaluate all particles. Learning methods with trials (LearningState::uses_trials) do
- *     their learn step before.
- *  2. On one thread: update the bests and the inertia weights, then write the output.
+ * In every iteration, all swarms of the run take their turn (run_turn), one after the other or all
+ * at the same time. Then the output of the iteration is written.
  *
  * @tparam Batch Which kind of objective is used:
  *      false : evaluates one point, see run_pso. Called from the threads that move the particles.
- *      true  : evaluates the whole swarm, see run_pso_batch. Called from the calling thread.
+ *      true  : evaluates all particles of a turn, see run_pso_batch. Called from one thread.
  *
  * The parameters are those of run_pso.
  */
@@ -995,8 +1897,7 @@ PSOResult run_engine(
 
     const auto run_start {Clock::now()};
 
-    std::vector<double> search_lo, search_hi;
-    validate_and_build_bounds(ndims, lo, hi, settings, search_lo, search_hi);
+    validate_run(ndims, lo, hi, settings);
 
     const size_t nparticles {settings.particles};
     const int iterations {settings.iterations};
@@ -1014,40 +1915,28 @@ PSOResult run_engine(
     PSODiagnostics window(threads, Batch, print_diagnostics);
     int window_start {0};
 
-    //State of the run: the swarm, the inertia weights and the learning method.
-    GBSwarmTopology swarm_state(
-        nparticles,
-        ndims,
-        settings.seed,
-        settings.initial_velocity_rate,
-        settings.max_velocity_rate
-    );
-    InertiaState inertia_state(resolve_inertia(settings.inertia), nparticles, iterations, nullptr);
-    inertia_state.initialize(settings.seed);
-    LearningState learning_state(resolve_learning(settings.learning), nparticles, ndims, nullptr);
-    learning_state.initialize();
+    //State of the run: the swarms, and the context that part swarms share.
+    const SwarmSetup setup {resolve_setup(settings, ndims)};
+    SwarmContext context(setup.multi_swarm, ndims, nullptr);
+    std::deque<SubSwarm> swarms {
+        build_swarms(setup, lo, hi, static_cast<size_t>(threads), nullptr)
+    };
+    initialize_swarms(swarms, context, settings);
     if(is_reduced_to_comprehensive(settings.learning)){
         std::cerr << "Warning: Both ECLPSO parts are turned off, running CLPSO instead."
                   << std::endl;
     }
 
-    //Intervals of the personal bests, one object per thread. Without memory if they are not used.
-    std::vector<BestIntervals> intervals(static_cast<size_t>(threads));
-    std::vector<double> intervals_memory;
-    if(learning_state.uses_intervals){
-        intervals_memory.resize(intervals.size() * BestIntervals::memory_size(ndims));
-        intervals = split_intervals(intervals_memory.data(), intervals.size(), ndims);
-        for(BestIntervals& part : intervals){
-            part.reset();
-        }
+    const size_t swarms_per_turn {count_swarms_per_turn(setup.multi_swarm)};
+    const size_t turn_particles {swarms_per_turn * nparticles};
+    EngineBuffers buffers;
+    buffers.points.resize(turn_particles * ndims);
+    buffers.fvals.resize(turn_particles);
+    buffers.successes.resize(swarms_per_turn);
+    buffers.learner_lists.resize(static_cast<size_t>(threads));
+    if(!context.value.empty() && swarms.front().learning_state.uses_trials){
+        buffers.trial_positions.resize(turn_particles * swarms.front().part.ndims);
     }
-
-    //Positions in physical coordinates (row-major, nparticles x ndims) and their objective values.
-    std::vector<double> xphys(nparticles * ndims);
-    std::vector<double> fvals(nparticles);
-
-    //Learners of every thread, only used by methods with trials.
-    std::vector<LearnerList> learner_lists(static_cast<size_t>(threads));
 
     PSOResult result;
     result.loss_history.reserve(static_cast<size_t>(iterations));
@@ -1060,7 +1949,7 @@ PSOResult run_engine(
     std::ofstream history_file;
     if(track_history){
         history_file = open_history_file(output_folder, ndims);
-        write_domain_csv(output_folder, search_lo, search_hi);
+        write_domain_csv(output_folder, lo, hi);
     }
 
     if(talk){
@@ -1073,229 +1962,39 @@ PSOResult run_engine(
     for(int iteration = 0; iteration < iterations; ++iteration){
         const auto iter_start {Clock::now()};
         IterationTimes times;
-        //Particles that improved their personal best, if the inertia method uses this number.
-        size_t successes {0};
-        //Evaluations of the learn step.
-        size_t trials {0};
-        double trials_s {0.0}, trials_objective_s {0.0};
+        size_t evaluations {0};
+        double history_s {0.0};  //Writing the points, which has to happen after every turn.
 
-        //Learn step, once there are personal bests.
-        if(learning_state.uses_trials && iteration > 0){
-            const LearnInput learn_input {get_learn_input(swarm_state, search_lo, search_hi)};
-            if constexpr(!Batch){
-                //Every particle is a group of its own. Only some particles learn, and one that does
-                //takes much longer, so free threads take the next particle (dynamic scheduling).
-                #pragma omp parallel for schedule(dynamic) num_threads(threads) if(threads > 1) \
-                    reduction(+:trials, trials_objective_s)
-                for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-                    double value {0.0};  //Value of the current trial.
-                    auto evaluate = [&](
-                        const double* X,
-                        size_t /*n: always 1*/,
-                        size_t dim,
-                        double* values
-                    ){
-                        if(!print_diagnostics){
-                            values[0] = objective(X, dim);
-                            return true;
-                        }
-                        const auto t0 {Clock::now()};
-                        values[0] = objective(X, dim);
-                        trials_objective_s += seconds_between(t0, Clock::now());
-                        return true;
-                    };
-                    trials += learn_dimensions(
-                        learning_state,
-                        learn_input,
-                        particle_idx,
-                        1,
-                        evaluate,
-                        &xphys[particle_idx * ndims],
-                        &value,
-                        learner_lists[get_thread_index()]
-                    );
-                }
-            }
-            else{
-                //The whole swarm is one group.
-                auto evaluate = [&](
-                    const double* X,
-                    size_t n,
-                    size_t dim,
-                    double* values
-                ){
-                    const auto t0 {Clock::now()};
-                    const double inner {objective(X, n, dim, values)};
-                    const double call_s {seconds_between(t0, Clock::now())};
-                    trials_s += call_s;
-                    trials_objective_s += inner >= 0.0 ? inner : call_s;
-                    return true;
-                };
-                trials = learn_dimensions(
-                    learning_state,
-                    learn_input,
-                    0,
-                    nparticles,
-                    evaluate,
-                    xphys.data(),
-                    fvals.data(),
-                    learner_lists[0]
-                );
-            }
-        }
-
-        if constexpr(!Batch){
-            //Move and evaluate the particles. With static scheduling each thread gets one block of
-            //consecutive particles, so threads rarely write to the same cache line. The branch with
-            //diagnostics does the same work and also measures the time of each step.
-            //
-            //reduction gives each thread its own copy of the counters and adds them up at the end.
-            //if(threads > 1) avoids the cost of starting OpenMP for serial runs.
-            double update_acc {0.0}, objective_acc {0.0};
-            #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1) \
-                reduction(+:update_acc, objective_acc, successes)
-            for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-                double* x {&xphys[particle_idx * ndims]};
-                const double inertia_weight {
-                    inertia_state.get_inertia_weight(particle_idx, iteration)
-                };
-                if(print_diagnostics){
-                    //t0 to t1: move, t1 to t2: objective, after t2: personal best.
-                    const auto t0 {Clock::now()};
-                    update_particle(
-                        swarm_state,
-                        learning_state,
-                        particle_idx,
-                        iteration,
-                        inertia_weight,
-                        settings,
-                        search_lo,
-                        search_hi,
-                        x
-                    );
-                    const auto t1 {Clock::now()};
-                    const double f_val {objective(static_cast<const double*>(x), ndims)};
-                    const auto t2 {Clock::now()};
-                    fvals[particle_idx] = f_val;
-                    record_evaluation(
-                        swarm_state,
-                        inertia_state,
-                        learning_state,
-                        particle_idx,
-                        f_val,
-                        successes,
-                        intervals[get_thread_index()]
-                    );
-                    update_acc += seconds_between(t0, t1) + seconds_between(t2, Clock::now());
-                    objective_acc += seconds_between(t1, t2);
-                }
-                else{
-                    update_particle(
-                        swarm_state,
-                        learning_state,
-                        particle_idx,
-                        iteration,
-                        inertia_weight,
-                        settings,
-                        search_lo,
-                        search_hi,
-                        x
-                    );
-                    const double f_val {objective(static_cast<const double*>(x), ndims)};
-                    fvals[particle_idx] = f_val;
-                    record_evaluation(
-                        swarm_state,
-                        inertia_state,
-                        learning_state,
-                        particle_idx,
-                        f_val,
-                        successes,
-                        intervals[get_thread_index()]
-                    );
-                }
-            }
-            times.swarm_s = seconds_between(iter_start, Clock::now());
-            times.update_s = update_acc;
-            times.objective_s = objective_acc + trials_objective_s;
-        }
-        else{
-            //Move all particles, then evaluate them in one call.
-            #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
-            for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-                const double inertia_weight {
-                    inertia_state.get_inertia_weight(particle_idx, iteration)
-                };
-                update_particle(
-                    swarm_state,
-                    learning_state,
-                    particle_idx,
+        for(size_t first = 0; first < swarms.size(); first += swarms_per_turn){
+            evaluations += run_turn<Batch>(
+                objective,
+                swarms,
+                make_turn(swarms, first, swarms_per_turn),
+                context,
+                iteration,
+                settings,
+                threads,
+                buffers,
+                times
+            );
+            if(track_history){
+                const auto t_history {Clock::now()};
+                append_history(
+                    history_file,
                     iteration,
-                    inertia_weight,
-                    settings,
-                    search_lo,
-                    search_hi,
-                    &xphys[particle_idx * ndims]
+                    swarms[first].part.first_particle,
+                    buffers.points,
+                    buffers.fvals,
+                    ndims
                 );
-            }
-            const auto t_moved {Clock::now()};
-            times.swarm_s = seconds_between(iter_start, t_moved) - trials_s;
-            times.update_s = times.swarm_s;
-
-            const double inner {
-                objective(static_cast<const double*>(xphys.data()), nparticles, ndims, fvals.data())
-            };
-            const auto t_evaluated {Clock::now()};
-            const double call_s {seconds_between(t_moved, t_evaluated)};
-            times.evaluate_s = call_s + trials_s;
-            //Without a measurement from the objective, use the duration of the whole call.
-            times.objective_s = (inner >= 0.0 ? inner : call_s) + trials_objective_s;
-
-            //Serial: comparing and copying is cheap next to a batch objective.
-            for(size_t particle_idx = 0; particle_idx < nparticles; ++particle_idx){
-                record_evaluation(
-                    swarm_state,
-                    inertia_state,
-                    learning_state,
-                    particle_idx,
-                    fvals[particle_idx],
-                    successes,
-                    intervals[0]
-                );
+                history_s += seconds_between(t_history, Clock::now());
             }
         }
-
-        //Update the bests, then the inertia weights of the next iteration. Unless
-        //reads_other_bests is set, record_evaluation has already updated the personal bests.
-        const auto t_best {Clock::now()};
-        if(learning_state.reads_other_bests){
-            update_personal_bests(swarm_state, learning_state, fvals);
-        }
-        if(learning_state.uses_intervals){
-            finish_intervals(learning_state, intervals, search_lo.data(), search_hi.data());
-        }
-        update_global_best(swarm_state);
-        if(learning_state.uses_trials){
-            finish_trials(swarm_state, learning_state);
-        }
-        inertia_state.finish_iteration(
-            iteration,
-            swarm_state.pbest_val,
-            swarm_state.gbest_val,
-            successes
-        );
-        const double best_val {get_reported_best(swarm_state, learning_state).value};
+        const double best_val {get_best_of_run(swarms, context).value};
         result.loss_history.push_back(best_val);
-        const auto t_output {Clock::now()};
-        times.best_s = seconds_between(t_best, t_output);
-        if constexpr(Batch){
-            //Include the loop over record_evaluation above.
-            times.best_s += seconds_between(iter_start, t_best) - times.swarm_s - times.evaluate_s;
-        }
 
         //Output of this iteration.
-        if(track_history){
-            append_history(history_file, iteration, xphys, fvals, ndims);
-        }
+        const auto t_output {Clock::now()};
         const double elapsed_ms {1000.0 * seconds_between(iter_start, Clock::now())};
         //Every verbose_interval iterations, and always after the last one.
         if(settings.verbose && iteration > 0
@@ -1304,9 +2003,9 @@ PSOResult run_engine(
         }
 
         //Add up the timings.
-        times.output_s = seconds_between(t_output, Clock::now());
-        add_iteration(stats, times, nparticles + trials);
-        add_iteration(window, times, nparticles + trials);
+        times.output_s = history_s + seconds_between(t_output, Clock::now());
+        add_iteration(stats, times, evaluations);
+        add_iteration(window, times, evaluations);
 
         //Diagnostics line.
         if(print_diagnostics
@@ -1341,13 +2040,13 @@ PSOResult run_engine(
     stats.output_s += seconds_between(t_files, Clock::now());
 
     //Collect the result, with the best position in physical coordinates.
-    const ReportedBest best {get_reported_best(swarm_state, learning_state)};
+    const ReportedBest best {get_best_of_run(swarms, context)};
     result.best_val = best.value;
     result.best_pos.resize(ndims);
     for(size_t d = 0; d < ndims; ++d){
-        result.best_pos[d] = search_lo[d] + best.position[d] * (search_hi[d] - search_lo[d]);
+        result.best_pos[d] = lo[d] + best.position[d] * (hi[d] - lo[d]);
     }
-    result.inertia_history = inertia_state.collect_history();
+    result.inertia_history = collect_inertia_history(swarms);
     result.evaluations = stats.evaluations;
     stats.total_s = seconds_between(run_start, Clock::now());
 
@@ -1368,7 +2067,7 @@ PSOResult run_engine(
 /**
  * @brief Minimize a C++ objective that evaluates one point at a time.
  *
- * With the CpuParallel backend the objective is called from several threads at once, so it must be
+ * With settings.threads > 1 the objective is called from several threads at once, so it must be
  * thread safe.
  *
  * Example:
@@ -1403,9 +2102,10 @@ PSOResult run_pso(
 /**
  * @brief Minimize an objective that evaluates the whole swarm in one call.
  *
- * The objective is called once per iteration, always from the calling thread. Suited to objectives
+ * The objective is called once per iteration, always from the calling thread. Swarms that take
+ * turns need one call each, and trials and parallel swarms additional ones. Suited to objectives
  * that are not thread safe, or that are faster on many points at once (e.g. vectorized numpy code).
- * The backend setting only affects how the particles are moved.
+ * settings.threads only affects how the particles are moved.
  *
  * @tparam BatchObjective Any callable with the signature
  * double f(const double* X, size_t n, size_t d, double* out).
@@ -1426,52 +2126,4 @@ PSOResult run_pso_batch(
     const PSOIterationHook& on_iteration = {}
 ){
     return pso_detail::run_engine<true>(f, ndims, lo, hi, settings, on_iteration);
-}
-
-
-/**
- * @brief Call signature of version 0.1, kept for existing code. New code should use run_pso.
- *
- * Uses the CpuParallel backend on all available threads. See PSOSettings for the parameters that
- * are not listed here.
- *
- * @param it Number of iterations.
- * @param n Number of particles.
- * @param d Number of dimensions.
- * @param optimizer_name Folder of the run (PSOSettings::run_dir). If not empty, history.csv and
- *                       domain.csv are written as well.
- * @param loss_history Whether to write loss.csv.
- * @return See run_pso.
- */
-template <typename ObjectiveFunction>
-PSOResult spsoptimzer(
-    ObjectiveFunction f,
-    int it,
-    size_t n,
-    size_t d,
-    const std::vector<double>& lo,
-    const std::vector<double>& hi,
-    bool default_bounds,
-    double inertia = 0.729,
-    double acceleration1 = 1.49445,
-    double acceleration2 = 1.49445,
-    unsigned long long seed = 42,
-    bool verbose = true,
-    const std::string& optimizer_name = "",
-    bool loss_history = false
-){
-    PSOSettings settings;
-    settings.iterations = it;
-    settings.particles = n;
-    settings.default_bounds = default_bounds;
-    settings.inertia = inertia;
-    settings.acceleration1 = acceleration1;
-    settings.acceleration2 = acceleration2;
-    settings.seed = seed;
-    settings.verbose = verbose;
-    settings.run_dir = optimizer_name;
-    settings.save_history = !optimizer_name.empty();
-    settings.save_loss = loss_history;
-    settings.backend = PSOBackend::CpuParallel;
-    return run_pso(f, d, lo, hi, settings);
 }

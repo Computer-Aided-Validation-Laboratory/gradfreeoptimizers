@@ -11,18 +11,21 @@
  *    workers and reads the result (collect_run). See gfo/workers.py.
  *  - Every worker process calls run_worker, which runs the optimization loop:
  *
- *      for every iteration:
+ *      for every turn:                           (one per iteration. Swarms that take turns: one
+ *                                                 per iteration and swarm)
  *          while there are particles left:
  *              take the next group of particles
  *              learn                               (only learning methods with uses_trials)
  *              move them                           (on threads_per_worker threads)
  *              evaluate them in one call
  *              update their personal bests
- *          wait for the other workers              (the last one to arrive updates the global best
- *                                                   and the inertia weights)
+ *          wait for the other workers              (the last one to arrive updates the global best,
+ *                                                   the context and the inertia weights)
  *
- * A group is a range of consecutive particles. Its size is 1 for objectives that take one point per
- * call. Groups are handed out by a shared counter, so faster workers take more of them.
+ * A group is a range of consecutive particles of the turn. If several swarms move at the same time
+ * (parallel_swarms), it can contain particles of more than one. Its size is 1 for objectives that
+ * take one point per call. Groups are handed out by a shared counter, so faster workers take more
+ * of them.
  *
  * Learning methods in which particles read each other's personal bests
  * (LearningState::reads_other_bests) need all personal bests to stay unchanged while particles
@@ -36,22 +39,20 @@
  *
  * Synchronization: workers only communicate through atomic variables in SharedRun. A worker without
  * particles left increments `arrived` and waits for `finished` to change. The last worker to arrive
- * completes the iteration and then increments `finished`. This write uses memory order release and
- * the waiting workers read it with acquire, which guarantees that they also see all data written
- * before it.
+ * completes the turn and then increments `finished`. This write uses memory order
+ * release and the waiting workers read it with acquire, which guarantees that they also see all
+ * data written before it.
  *
  * Layout of the shared memory (number of elements in brackets):
  *      SharedRun
- *      WorkerBest        (workers)
- *      swarm             (GBSwarmTopology::memory_size)
- *      inertia weights   (InertiaState::memory_size)
- *      learning          (LearningState::memory_size)
- *      values            (nparticles, only with reads_other_bests)
- *      intervals         (workers x BestIntervals::memory_size, only with uses_intervals)
+ *      WorkerBest        (workers x swarms per turn)
+ *      swarms            (pso_detail::count_swarm_doubles)
+ *      context           (SwarmContext::memory_size, only with part swarms)
+ *      values            (particles of a turn, only with reads_other_bests)
  *      lo                (ndims)
  *      hi                (ndims)
  *      loss history      (iterations)
- * SharedRun and WorkerBest fill whole cache lines, so the swarm starts on a new one.
+ * SharedRun and WorkerBest fill whole cache lines, so the first swarm starts on a new one.
  *
  * @version 0.1
  * @date 2026-12-15
@@ -64,6 +65,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <deque>
 #include <new>
 #include <thread>
 #include <vector>
@@ -77,6 +79,7 @@
 
 #include "pso.hpp"
 #include "pso_workers_constants.hpp"
+#include "short_sleep.hpp"
 
 namespace pso_workers {
 
@@ -86,14 +89,12 @@ namespace pso_workers {
  */
 struct SharedRun {
     //Written by the main program before the workers start, only read after that.
-    size_t nparticles;
-    size_t ndims;
-    size_t group_size;  //Number of particles a worker takes at once.
-    int iterations;
+    pso_detail::SwarmSetup setup;
+    size_t nswarms;          //Number of swarms.
+    size_t swarms_per_turn;  //Number of swarms that move at the same time: 1 or nswarms.
+    size_t group_size;       //Number of particles a worker takes at once.
     int workers;             //Number of worker processes.
     int threads_per_worker;  //Threads that move the particles of a group, in every worker.
-    InertiaParameters inertia_parameters;
-    LearningParameters learning_parameters;
     double acceleration1;
     double acceleration2;
     double max_velocity_rate;
@@ -106,15 +107,16 @@ struct SharedRun {
 
     //Number of workers that have joined the run. Gives each worker its index.
     alignas(CACHE_LINE_BYTES) std::atomic<int> joined;
-    //Index of the next particle that no worker has taken yet in this iteration.
+    //Index of the next particle that no worker has taken yet in this turn.
     alignas(CACHE_LINE_BYTES) std::atomic<size_t> next_particle;
-    //Number of workers that have finished their part of this iteration.
+    //Number of workers that have finished their part of this turn.
     alignas(CACHE_LINE_BYTES) std::atomic<int> arrived;
-    //Number of completed iterations.
-    alignas(CACHE_LINE_BYTES) std::atomic<int> finished;
+    //Number of completed turns: nswarms / swarms_per_turn per iteration.
+    alignas(CACHE_LINE_BYTES) std::atomic<size_t> finished;
     alignas(CACHE_LINE_BYTES) std::atomic<int> aborted;  //1: stop as soon as possible.
-    //Evaluations in the learn steps of all iterations. Updated by the last worker to arrive.
-    long long trials;
+    //Evaluations of the learn steps, and of the combined points of parallel swarms. Updated by the
+    //last worker to arrive.
+    long long extra_evaluations;
 };
 
 /**
@@ -138,38 +140,30 @@ static_assert(std::atomic<size_t>::is_always_lock_free && std::atomic<int>::is_a
 
 
 /**
- * @brief Result of one worker for one iteration, used to update the global best.
+ * @brief Result of one worker for one swarm of a turn, used to update its global best.
  */
 struct alignas(CACHE_LINE_BYTES) WorkerBest {
     double value;         //Best improved personal best among its particles, or +infinity.
-    size_t particle_idx;  //Particle with this value.
+    size_t particle_idx;  //Particle of the swarm with this value.
     size_t successes;     //Number of improved particles, if the inertia method uses it.
     size_t trials;        //Number of evaluations in the learn step.
 };
 
 
 /**
+ * @brief Number of particles that move in one turn.
+ */
+inline size_t count_turn_particles(const pso_detail::SwarmSetup& setup){
+    return count_swarms_per_turn(setup.multi_swarm) * setup.nparticles;
+}
+
+/**
  * @brief Number of doubles needed for the shared objective values. 0 if the learning method does
  * not need them.
  */
-inline size_t count_values(const LearningParameters& learning_parameters, size_t nparticles){
-    return get_learning_info(learning_parameters.method).reads_other_bests
-        ? round_to_cache_line(nparticles)
-        : 0;
-}
-
-
-/**
- * @brief Number of doubles needed for the intervals of the personal bests, one object per worker. 0
- * if the learning method does not use them.
- */
-inline size_t count_intervals(
-    const LearningParameters& learning_parameters,
-    size_t ndims,
-    int workers
-){
-    return get_learning_info(learning_parameters.method).uses_intervals
-        ? static_cast<size_t>(std::max(workers, 0)) * BestIntervals::memory_size(ndims)
+inline size_t count_values(const pso_detail::SwarmSetup& setup){
+    return get_learning_info(setup.learning.method).reads_other_bests
+        ? round_to_cache_line(count_turn_particles(setup))
         : 0;
 }
 
@@ -181,41 +175,35 @@ inline size_t count_intervals(
  * memory to different addresses, so each one calculates its own pointers.
  */
 struct SharedArrays {
-    WorkerBest* worker_bests;  //One element per worker.
-    double* swarm;             //Block of the swarm, see GBSwarmTopology.
-    double* inertia_memory;    //Block of the inertia weights, see InertiaState.
-    double* learning_memory;   //Block of the learning method, see LearningState. Can be empty.
-    double* values;            //Objective value of every particle. Can be empty, see count_values.
-    double* intervals_memory;  //Intervals of every worker. Can be empty, see count_intervals.
+    WorkerBest* worker_bests;  //One element per worker and swarm of a turn (row-major).
+    double* swarms;            //Blocks of all swarms, see pso_detail::build_swarms.
+    double* context;           //Block of the context, see SwarmContext. Can be empty.
+    double* values;            //Objective values of a turn. Can be empty, see count_values.
     double* lo;                //Lower bounds, one per dimension.
     double* hi;                //Upper bounds, one per dimension.
     double* loss_history;      //Best value found so far, one per iteration.
 
     SharedArrays(
         std::byte* memory,
-        size_t nparticles,
-        size_t ndims,
-        int iterations,
-        int workers,
-        const InertiaParameters& inertia_parameters,
-        const LearningParameters& learning_parameters
+        const pso_detail::SwarmSetup& setup,
+        int workers
     ){
 
         //The shared memory consists of plain bytes. reinterpret_cast gives them a type, and pointer
         //arithmetic then counts in elements of that type.
         worker_bests = reinterpret_cast<WorkerBest*>(memory + sizeof(SharedRun));
 
-        //Skip one WorkerBest per worker. Everything after them consists of doubles.
-        swarm = reinterpret_cast<double*>(worker_bests + workers);
-        inertia_memory = swarm + GBSwarmTopology::memory_size(nparticles, ndims);
-        learning_memory =
-            inertia_memory + InertiaState::memory_size(inertia_parameters, nparticles, iterations);
-        values =
-            learning_memory + LearningState::memory_size(learning_parameters, nparticles, ndims);
-        intervals_memory = values + count_values(learning_parameters, nparticles);
-        lo = intervals_memory + count_intervals(learning_parameters, ndims, workers);
-        hi = lo + ndims;
-        loss_history = hi + ndims;
+        //Skip the WorkerBests. Everything after them consists of doubles.
+        const size_t swarms_per_turn {count_swarms_per_turn(setup.multi_swarm)};
+        swarms = reinterpret_cast<double*>(
+            worker_bests + static_cast<size_t>(workers) * swarms_per_turn
+        );
+        context =
+            swarms + pso_detail::count_swarm_doubles(setup, static_cast<size_t>(workers));
+        values = context + SwarmContext::memory_size(setup.multi_swarm, setup.ndims);
+        lo = values + count_values(setup);
+        hi = lo + setup.ndims;
+        loss_history = hi + setup.ndims;
     }
 };
 
@@ -240,15 +228,7 @@ inline void abort_run(std::byte* memory){
  */
 inline SharedArrays get_arrays(std::byte* memory){
     const SharedRun& run {get_run(memory)};
-    return SharedArrays(
-        memory,
-        run.nparticles,
-        run.ndims,
-        run.iterations,
-        run.workers,
-        run.inertia_parameters,
-        run.learning_parameters
-    );
+    return SharedArrays(memory, run.setup, run.workers);
 }
 
 /**
@@ -259,37 +239,38 @@ inline size_t memory_size(
     size_t ndims,
     int workers
 ){
-    const LearningParameters learning_parameters {resolve_learning(settings.learning)};
+    const pso_detail::SwarmSetup setup {pso_detail::resolve_setup(settings, ndims)};
+    const size_t worker_count {static_cast<size_t>(std::max(workers, 0))};
     const size_t doubles {
-        2 * ndims + GBSwarmTopology::memory_size(settings.particles, ndims)
-        + InertiaState::memory_size(
-            resolve_inertia(settings.inertia),
-            settings.particles,
-            settings.iterations
-        )
-        + LearningState::memory_size(learning_parameters, settings.particles, ndims)
-        + count_values(learning_parameters, settings.particles)
-        + count_intervals(learning_parameters, ndims, workers)
+        2 * ndims + pso_detail::count_swarm_doubles(setup, worker_count)
+        + SwarmContext::memory_size(setup.multi_swarm, ndims)
+        + count_values(setup)
         + static_cast<size_t>(std::max(settings.iterations, 0))
     };
-    return sizeof(SharedRun) + static_cast<size_t>(std::max(workers, 0)) * sizeof(WorkerBest)
-        + doubles * sizeof(double);
+    const size_t bests {worker_count * count_swarms_per_turn(setup.multi_swarm)};
+    return sizeof(SharedRun) + bests * sizeof(WorkerBest) + doubles * sizeof(double);
 }
 
 
 /**
- * @brief Intervals of the personal bests, one object per worker. Without memory if the learning
- * method does not use them.
+ * @brief View the swarms of a prepared run.
+ *
+ * @param lo Lower bounds of all dimensions, in physical coordinates.
+ * @param hi Upper bounds of all dimensions, in physical coordinates.
  */
-inline std::vector<BestIntervals> split_worker_intervals(
+inline std::deque<pso_detail::SubSwarm> view_swarms(
     const SharedRun& run,
-    const SharedArrays& arrays
+    const SharedArrays& arrays,
+    const std::vector<double>& lo,
+    const std::vector<double>& hi
 ){
-    const size_t workers {static_cast<size_t>(run.workers)};
-    if(!get_learning_info(run.learning_parameters.method).uses_intervals){
-        return std::vector<BestIntervals>(workers);
-    }
-    return pso_detail::split_intervals(arrays.intervals_memory, workers, run.ndims);
+    return pso_detail::build_swarms(
+        run.setup,
+        lo,
+        hi,
+        static_cast<size_t>(run.workers),
+        arrays.swarms
+    );
 }
 
 
@@ -327,19 +308,16 @@ inline void prepare_run(
         );
     }
 
-    std::vector<double> search_lo, search_hi;
-    pso_detail::validate_and_build_bounds(ndims, lo, hi, settings, search_lo, search_hi);
+    pso_detail::validate_run(ndims, lo, hi, settings);
 
     //Construct the header directly in the shared memory (placement new). All counters start at 0.
     SharedRun* run {new(memory) SharedRun{}};
-    run->nparticles = settings.particles;
-    run->ndims = ndims;
+    run->setup = pso_detail::resolve_setup(settings, ndims);
+    run->nswarms = count_swarms(run->setup.multi_swarm);
+    run->swarms_per_turn = count_swarms_per_turn(run->setup.multi_swarm);
     run->group_size = group_size;
-    run->iterations = settings.iterations;
     run->workers = workers;
     run->threads_per_worker = threads_per_worker;
-    run->inertia_parameters = resolve_inertia(settings.inertia);
-    run->learning_parameters = resolve_learning(settings.learning);
     run->acceleration1 = settings.acceleration1;
     run->acceleration2 = settings.acceleration2;
     run->max_velocity_rate = settings.max_velocity_rate;
@@ -347,45 +325,41 @@ inline void prepare_run(
     run->started = started;
 
     const SharedArrays arrays {get_arrays(memory)};
-    std::copy(search_lo.begin(), search_lo.end(), arrays.lo);
-    std::copy(search_hi.begin(), search_hi.end(), arrays.hi);
+    std::copy(lo.begin(), lo.end(), arrays.lo);
+    std::copy(hi.begin(), hi.end(), arrays.hi);
 
-    //Initialize the swarm, inertia weights and learning method. These objects are only views, the
-    //values are written to the shared memory.
-    GBSwarmTopology swarm_state(settings.particles, ndims, arrays.swarm);
-    swarm_state.initialize(
-        settings.seed,
-        settings.initial_velocity_rate,
-        settings.max_velocity_rate
-    );
+    //Initialize the swarms. These objects are only views, the values are written to the shared
+    //memory.
+    std::deque<pso_detail::SubSwarm> swarms {view_swarms(*run, arrays, lo, hi)};
+    SwarmContext context(run->setup.multi_swarm, ndims, arrays.context);
+    pso_detail::initialize_swarms(swarms, context, settings);
 
-    InertiaState inertia_state(
-        run->inertia_parameters,
-        settings.particles,
-        settings.iterations,
-        arrays.inertia_memory
+    //The workers start with the first turn. All other turns are prepared by the last worker to
+    //arrive.
+    pso_detail::start_turn(
+        swarms,
+        pso_detail::make_turn(swarms, 0, run->swarms_per_turn),
+        context,
+        0,
+        settings.seed
     );
-    inertia_state.initialize(settings.seed);
-
-    LearningState learning_state(
-        run->learning_parameters, settings.particles, ndims, arrays.learning_memory
-    );
-    learning_state.initialize();
-    for(BestIntervals& part : split_worker_intervals(*run, arrays)){
-        part.reset();
-    }
 }
 
 
 /**
- * @brief Worker process: wait until the given number of iterations is finished.
+ * @brief Worker process: wait until the given number of turns is finished.
  *
  * Checks in a tight loop at first, then gives other programs a chance to run, then sleeps between
  * the checks (see pso_workers_constants.hpp).
  *
+ * @param short_sleep The timer of this worker.
  * @return False if the run was aborted.
  */
-inline bool wait_for_iteration(const SharedRun& run, int finished){
+inline bool wait_for_turn(
+    const SharedRun& run,
+    size_t finished,
+    ShortSleep& short_sleep
+){
     for(int round = 0; run.finished.load(std::memory_order_acquire) < finished; ++round){
         if(run.aborted.load(std::memory_order_relaxed)){
             return false;
@@ -400,7 +374,7 @@ inline bool wait_for_iteration(const SharedRun& run, int finished){
             std::this_thread::yield();
         }
         else{
-            std::this_thread::sleep_for(SLEEP_TIME);
+            short_sleep.sleep(SLEEP_TIME);
         }
     }
     return true;
@@ -408,20 +382,24 @@ inline bool wait_for_iteration(const SharedRun& run, int finished){
 
 
 /**
- * @brief Update the global best from the results of all workers.
+ * @brief Update the global best of a swarm from the results of all workers.
  *
  * Gives the same result as pso_detail::update_global_best. Only improved personal bests need to be
  * compared, because the others were already no better than the global best. On a tie the particle
  * with the lowest index is used.
+ *
+ * @param worker_bests Result of the first worker for this swarm.
+ * @param stride Distance to the result of the next worker.
  */
 inline void update_global_best(
     GBSwarmTopology& swarm_state,
     const WorkerBest* worker_bests,
-    int workers
+    size_t workers,
+    size_t stride
 ){
     WorkerBest best {worker_bests[0]};
-    for(int k = 1; k < workers; ++k){
-        const WorkerBest& other {worker_bests[k]};
+    for(size_t k = 1; k < workers; ++k){
+        const WorkerBest& other {worker_bests[k * stride]};
         if(other.value < best.value
            || (other.value == best.value && other.particle_idx < best.particle_idx)){
             best = other;
@@ -452,117 +430,148 @@ inline void update_global_best(
 template <typename Objective>
 bool run_worker(std::byte* memory, Objective& objective){
 
-    //Views into the shared memory: all workers see and modify the same swarm.
     SharedRun& run {get_run(memory)};
-    const size_t nparticles {run.nparticles};
-    const size_t ndims {run.ndims};
-    const size_t group_size {std::min(run.group_size, nparticles)};
+    const size_t nparticles {run.setup.nparticles};
+    const size_t ndims {run.setup.ndims};
+    const size_t swarms_per_turn {run.swarms_per_turn};
+    const size_t turn_particles {swarms_per_turn * nparticles};
+    const size_t group_size {std::min(run.group_size, turn_particles)};
     const int threads {run.threads_per_worker};
     const SharedArrays arrays {get_arrays(memory)};
     //fetch_add returns the value before the addition, so every worker gets a different index.
-    const auto worker_idx {run.joined.fetch_add(1, std::memory_order_relaxed)};
-    WorkerBest& shared_best {arrays.worker_bests[worker_idx]};
-    GBSwarmTopology swarm_state(nparticles, ndims, arrays.swarm);
-    InertiaState inertia_state(
-        run.inertia_parameters,
-        nparticles,
-        run.iterations,
-        arrays.inertia_memory
-    );
-    LearningState learning_state(
-        run.learning_parameters,
-        nparticles,
-        ndims,
-        arrays.learning_memory
-    );
-    std::vector<BestIntervals> intervals {split_worker_intervals(run, arrays)};
-    BestIntervals& own_intervals {intervals[static_cast<size_t>(worker_idx)]};
+    const size_t worker_idx {
+        static_cast<size_t>(run.joined.fetch_add(1, std::memory_order_relaxed))
+    };
 
-    //Data of this worker only: bounds, settings, and the positions and values of the current group.
+    //Views into the shared memory: all workers see and modify the same swarms.
     const std::vector<double> search_lo(arrays.lo, arrays.lo + ndims);
     const std::vector<double> search_hi(arrays.hi, arrays.hi + ndims);
-    std::vector<double> xphys(group_size * ndims);
+    std::deque<pso_detail::SubSwarm> swarms {view_swarms(run, arrays, search_lo, search_hi)};
+    SwarmContext context(run.setup.multi_swarm, ndims, arrays.context);
+
+    //Data of this worker only: the points and values of the current group, and the settings.
+    std::vector<double> points(group_size * ndims);
     std::vector<double> fvals(group_size);
+    std::vector<double> trial_positions;  //Of a part swarm, before they are completed.
+    if(!context.value.empty() && swarms.front().learning_state.uses_trials){
+        trial_positions.resize(group_size * swarms.front().part.ndims);
+    }
+    //Best improved personal best among this worker's particles, for every swarm of the turn.
+    std::vector<WorkerBest> bests(swarms_per_turn);
+    std::vector<size_t> successes(swarms_per_turn);  //Sum of all workers, see finish_turn.
     LearnerList learner_list;
+    ShortSleep short_sleep;
     PSOSettings settings;
     settings.acceleration1 = run.acceleration1;
     settings.acceleration2 = run.acceleration2;
     settings.max_velocity_rate = run.max_velocity_rate;
     settings.seed = run.seed;
 
-    for(int iteration = 0; iteration < run.iterations; ++iteration){
+    //Evaluate the combined point of parallel swarms, see pso_detail::update_context.
+    auto evaluate_point = [&](const double* point){
+        double value {0.0};
+        objective(point, 1, ndims, &value);
+        return value;
+    };
+
+    const size_t turns_per_iteration {run.nswarms / swarms_per_turn};
+    const size_t turns {static_cast<size_t>(run.setup.iterations) * turns_per_iteration};
+    for(size_t turn_idx = 0; turn_idx < turns; ++turn_idx){
+        const int iteration {static_cast<int>(turn_idx / turns_per_iteration)};
+        const pso_detail::Turn turn {
+            pso_detail::make_turn(
+                swarms,
+                (turn_idx % turns_per_iteration) * swarms_per_turn,
+                swarms_per_turn
+            )
+        };
+        //The same for all swarms.
+        const LearningState& learning_state {swarms.front().learning_state};
 
         //PARALLEL PHASE: all workers move and evaluate particles.
 
-        //Best improved personal best among this worker's particles.
-        WorkerBest best {std::numeric_limits<double>::infinity(), 0, 0, 0};
+        std::fill(
+            bests.begin(),
+            bests.end(),
+            WorkerBest{std::numeric_limits<double>::infinity(), 0, 0, 0}
+        );
         while(true){
 
             //1. Take the next group: particles first ... first + count - 1. fetch_add reads and
             //   increases the counter in one step, so no two workers get the same group. The order
             //   of memory accesses does not matter here (relaxed), only the counter itself.
             const size_t first {run.next_particle.fetch_add(group_size, std::memory_order_relaxed)};
-            if(first >= nparticles){
+            if(first >= turn_particles){
                 break;
             }
             if(run.aborted.load(std::memory_order_relaxed)){
                 return false;
             }
             //The last group can be smaller.
-            const size_t count {std::min(group_size, nparticles - first)};
+            const size_t count {std::min(group_size, turn_particles - first)};
 
             //2. Learn step, once there are personal bests. It can take many calls of the objective,
-            //   so check before each one whether the run was aborted.
-            if(learning_state.uses_trials && iteration > 0){
+            //   so check before each one whether the run was aborted. The particles of every swarm
+            //   in the group learn separately.
+            size_t learned {0};
+            while(learning_state.uses_trials && iteration > 0 && learned < count){
+                const pso_detail::TurnParticle particle {
+                    pso_detail::find_particle(swarms, turn, nparticles, first + learned)
+                };
+                const size_t learners {
+                    std::min(count - learned, nparticles - particle.particle_idx)
+                };
+                pso_detail::SubSwarm& swarm {*particle.swarm};
+                //A full swarm writes its trials directly to the points.
+                const bool needs_context {swarm.part.needs_context};
+                std::vector<double>& positions {needs_context ? trial_positions : points};
                 auto evaluate = [&](
                     const double* X,
                     size_t n,
-                    size_t dim,
+                    size_t /*dim*/,
                     double* values
                 ){
                     if(run.aborted.load(std::memory_order_relaxed)){
                         return false;
                     }
-                    objective(X, n, dim, values);
+                    if(needs_context){
+                        pso_detail::complete_points(swarm.part, context, X, n, points.data());
+                    }
+                    objective(static_cast<const double*>(points.data()), n, ndims, values);
                     return true;
                 };
-                best.trials += learn_dimensions(
-                    learning_state,
-                    pso_detail::get_learn_input(swarm_state, search_lo, search_hi),
-                    first,
-                    count,
+                bests[particle.swarm_idx - turn.first_swarm].trials += learn_dimensions(
+                    swarm.learning_state,
+                    pso_detail::get_learn_input(swarm.swarm_state, swarm.lo, swarm.hi),
+                    particle.particle_idx,
+                    learners,
                     evaluate,
-                    xphys.data(),
+                    positions.data(),
                     fvals.data(),
                     learner_list
                 );
                 if(run.aborted.load(std::memory_order_relaxed)){
                     return false;
                 }
+                learned += learners;
             }
 
             //3. Move the particles of the group. With static scheduling each thread gets one block
             //   of consecutive particles, so threads rarely write to the same cache line.
             #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1)
             for(size_t k = 0; k < count; ++k){
-                const double inertia_weight {
-                    inertia_state.get_inertia_weight(first + k, iteration)
-                };
-                pso_detail::update_particle(
-                    swarm_state,
-                    learning_state,
-                    first + k,
+                pso_detail::advance_particle(
+                    swarms,
+                    pso_detail::find_particle(swarms, turn, nparticles, first + k),
+                    context,
                     iteration,
-                    inertia_weight,
                     settings,
-                    search_lo,
-                    search_hi,
-                    &xphys[k * ndims]
+                    &points[k * ndims]
                 );
             }
 
             //4. Evaluate the group.
-            objective(static_cast<const double*>(xphys.data()), count, ndims, fvals.data());
+            objective(static_cast<const double*>(points.data()), count, ndims, fvals.data());
 
             //5. Update the personal bests, or store the values if the personal bests must not
             //   change yet. The best value and the number of successes are collected locally and
@@ -575,83 +584,102 @@ bool run_worker(std::byte* memory, Objective& objective){
                 );
             }
             for(size_t k = 0; k < count; ++k){
-                const size_t particle_idx {first + k};
-                if(inertia_state.uses_values){
-                    inertia_state.record_value(
-                        particle_idx,
+                const pso_detail::TurnParticle particle {
+                    pso_detail::find_particle(swarms, turn, nparticles, first + k)
+                };
+                pso_detail::SubSwarm& swarm {*particle.swarm};
+                WorkerBest& best {bests[particle.swarm_idx - turn.first_swarm]};
+                const bool improved {
+                    pso_detail::record_evaluation(
+                        swarm.swarm_state,
+                        swarm.inertia_state,
+                        swarm.learning_state,
+                        particle.particle_idx,
                         fvals[k],
-                        swarm_state.pbest_val[particle_idx],
-                        best.successes
-                    );
-                }
-                if(learning_state.uses_intervals){
-                    pso_detail::include_personal_best(
-                        own_intervals,
-                        swarm_state,
-                        particle_idx,
-                        fvals[k]
-                    );
-                }
-                //False for NaN.
-                const bool improved {fvals[k] < swarm_state.pbest_val[particle_idx]};
-                if(!learning_state.reads_other_bests){
-                    pso_detail::update_personal_best(swarm_state, particle_idx, fvals[k]);
-                    learning_state.record_result(particle_idx, improved);
-                }
+                        best.successes,
+                        swarm.intervals[worker_idx]
+                    )
+                };
                 //A worker's groups have increasing indices, so on a tie the lowest index is kept.
                 if(improved && fvals[k] < best.value){
                     best.value = fvals[k];
-                    best.particle_idx = particle_idx;
+                    best.particle_idx = particle.particle_idx;
                 }
             }
         }
 
-        //6. No particles left: share this worker's result.
-        shared_best = best;
+        //6. No particles left: share this worker's results.
+        std::copy(
+            bests.begin(),
+            bests.end(),
+            arrays.worker_bests + worker_idx * swarms_per_turn
+        );
 
-        //SERIAL PHASE: the last worker to arrive completes the iteration, the others wait.
+        //SERIAL PHASE: the last worker to arrive completes the turn, the others wait.
         if(run.arrived.fetch_add(1, std::memory_order_acq_rel) + 1 == run.workers){
-            if(learning_state.reads_other_bests){
-                pso_detail::update_personal_bests(
-                    swarm_state,
-                    learning_state,
-                    {arrays.values, nparticles}
-                );
-            }
-            if(learning_state.uses_intervals){
-                pso_detail::finish_intervals(learning_state, intervals, arrays.lo, arrays.hi);
-            }
-            update_global_best(swarm_state, arrays.worker_bests, run.workers);
-            if(learning_state.uses_trials){
-                pso_detail::finish_trials(swarm_state, learning_state);
-                for(int k = 0; k < run.workers; ++k){
-                    run.trials += static_cast<long long>(arrays.worker_bests[k].trials);
+            const size_t workers {static_cast<size_t>(run.workers)};
+            for(size_t k = 0; k < swarms_per_turn; ++k){
+                pso_detail::SubSwarm& swarm {swarms[turn.first_swarm + k]};
+                if(learning_state.reads_other_bests){
+                    pso_detail::update_personal_bests(
+                        swarm.swarm_state,
+                        swarm.learning_state,
+                        {arrays.values + k * nparticles, nparticles}
+                    );
                 }
-            }
-            arrays.loss_history[iteration] =
-                pso_detail::get_reported_best(swarm_state, learning_state).value;
+                if(learning_state.uses_intervals){
+                    pso_detail::finish_intervals(
+                        swarm.learning_state,
+                        swarm.intervals,
+                        swarm.lo.data(),
+                        swarm.hi.data()
+                    );
+                }
+                const WorkerBest* worker_bests {arrays.worker_bests + k};
+                update_global_best(swarm.swarm_state, worker_bests, workers, swarms_per_turn);
 
-            //Inertia weights of the next iteration.
-            size_t successes {0};
-            if(run.inertia_parameters.method == InertiaMethod::SuccessRate){
-                for(int k = 0; k < run.workers; ++k){
-                    successes += arrays.worker_bests[k].successes;
+                //Counters of all workers. They stay 0 if the methods do not use them.
+                successes[k] = 0;
+                for(size_t worker = 0; worker < workers; ++worker){
+                    const WorkerBest& result {worker_bests[worker * swarms_per_turn]};
+                    successes[k] += result.successes;
+                    run.extra_evaluations += static_cast<long long>(result.trials);
                 }
             }
-            inertia_state.finish_iteration(
-                iteration,
-                swarm_state.pbest_val,
-                swarm_state.gbest_val,
-                successes
+            run.extra_evaluations += static_cast<long long>(
+                pso_detail::finish_turn(
+                    swarms,
+                    turn,
+                    context,
+                    iteration,
+                    successes,
+                    evaluate_point
+                )
             );
+            if(turn.first_swarm + turn.nswarms == run.nswarms){
+                arrays.loss_history[iteration] =
+                    pso_detail::get_best_of_run(swarms, context).value;
+            }
 
-            //Reset the counters, then start the next iteration. finished must be changed last,
-            //because the other workers continue as soon as they see it.
+            //Prepare the next turn: reset the counters, then let the other workers continue, which
+            //they do as soon as they see the change of finished. It must therefore come last.
+            const size_t next {turn_idx + 1};
+            pso_detail::start_turn(
+                swarms,
+                pso_detail::make_turn(
+                    swarms,
+                    (next % turns_per_iteration) * swarms_per_turn,
+                    swarms_per_turn
+                ),
+                context,
+                static_cast<int>(next / turns_per_iteration),
+                run.seed
+            );
             run.arrived.store(0, std::memory_order_relaxed);
             run.next_particle.store(0, std::memory_order_relaxed);
-            run.finished.store(iteration + 1, std::memory_order_release);
+            run.finished.store(next, std::memory_order_release);
         }
-        else if(!wait_for_iteration(run, iteration + 1)){
+        else if(!wait_for_turn(run, turn_idx + 1, short_sleep)){
             return false;
         }
     }
@@ -666,31 +694,25 @@ bool run_worker(std::byte* memory, Objective& objective){
  */
 inline PSOResult collect_run(std::byte* memory){
     const SharedRun& run {get_run(memory)};
+    const pso_detail::SwarmSetup& setup {run.setup};
     const SharedArrays arrays {get_arrays(memory)};
-    const GBSwarmTopology swarm_state(run.nparticles, run.ndims, arrays.swarm);
-
-    const LearningState learning_state(
-        run.learning_parameters,
-        run.nparticles,
-        run.ndims,
-        arrays.learning_memory
-    );
-    const pso_detail::ReportedBest best {
-        pso_detail::get_reported_best(swarm_state, learning_state)
-    };
+    const std::vector<double> lo(arrays.lo, arrays.lo + setup.ndims);
+    const std::vector<double> hi(arrays.hi, arrays.hi + setup.ndims);
+    const std::deque<pso_detail::SubSwarm> swarms {view_swarms(run, arrays, lo, hi)};
+    const SwarmContext context(setup.multi_swarm, setup.ndims, arrays.context);
+    const pso_detail::ReportedBest best {pso_detail::get_best_of_run(swarms, context)};
 
     PSOResult result;
     result.best_val = best.value;
-    result.best_pos.resize(run.ndims);
-    for(size_t d = 0; d < run.ndims; ++d){
-        result.best_pos[d] = arrays.lo[d] + best.position[d] * (arrays.hi[d] - arrays.lo[d]);
+    result.best_pos.resize(setup.ndims);
+    for(size_t d = 0; d < setup.ndims; ++d){
+        result.best_pos[d] = lo[d] + best.position[d] * (hi[d] - lo[d]);
     }
-    result.loss_history.assign(arrays.loss_history, arrays.loss_history + run.iterations);
-    result.inertia_history =
-        InertiaState(run.inertia_parameters, run.nparticles, run.iterations, arrays.inertia_memory)
-            .collect_history();
+    result.loss_history.assign(arrays.loss_history, arrays.loss_history + setup.iterations);
+    result.inertia_history = pso_detail::collect_inertia_history(swarms);
     result.evaluations =
-        static_cast<long long>(run.nparticles) * run.iterations + run.trials;
+        static_cast<long long>(run.nswarms * setup.nparticles) * setup.iterations
+        + run.extra_evaluations;
     result.diagnostics = PSODiagnostics(run.workers * run.threads_per_worker, false, false);
     result.diagnostics.evaluations = result.evaluations;
     result.diagnostics.total_s = pso_detail::seconds_between(run.started, pso_detail::Clock::now());

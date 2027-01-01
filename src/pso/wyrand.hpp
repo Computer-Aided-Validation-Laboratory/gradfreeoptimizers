@@ -78,4 +78,18 @@ inline std::uint64_t calc_cell(std::uint64_t block, std::uint64_t particle_idx){
     return diagonal * (diagonal + 1) / 2 + particle_idx;
 }
 
+//Which section of the random stream belongs to which particle of a swarm. The particles are
+//numbered over all swarms of a run, and every particle gets numbers for all dimensions of the
+//problem, even if its swarm only uses some of them. All sections then have the same size and cannot
+//overlap.
+struct ParticleNumbering {
+    std::uint64_t total_ndims;     //Number of dimensions of the problem.
+    std::uint64_t first_particle;  //Number of the first particle of the swarm.
+
+    //Number of the section of a particle in a block, see calc_cell.
+    std::uint64_t get_cell(std::uint64_t block, std::uint64_t particle_idx) const {
+        return calc_cell(block, first_particle + particle_idx);
+    }
+};
+
 } //namespace wyrand

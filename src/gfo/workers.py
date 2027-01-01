@@ -391,9 +391,10 @@ def run_pso_with_workers(
 ) -> _pso.PSOResult:
     """Run one particle swarm optimization on ``n_workers`` processes.
 
-    A vectorized objective is called with groups of points: the swarm is split
-    into about ``n_workers * groups_per_worker`` equal groups, and the last one
-    may be smaller. An objective that takes one point is called once per
+    A vectorized objective is called with groups of points: the particles that
+    move at the same time (one swarm, or all swarms with ``parallel_swarms``)
+    are split into about ``n_workers * groups_per_worker`` equal groups, and the
+    last one may be smaller. An objective that takes one point is called once per
     particle.
 
     Inputs
@@ -424,7 +425,7 @@ def run_pso_with_workers(
     points_per_group: int = POINTS_PER_CALL_NOT_VECTORIZED
     if vectorized:
         points_per_group = math.ceil(
-            settings.particles / (n_workers * groups_per_worker)
+            _pso.count_turn_particles(settings, d) / (n_workers * groups_per_worker)
         )
     with RUN_LOCK:
         return get_worker_pool(n_workers).run_pso(

@@ -17,7 +17,6 @@
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
-#include <string_view>
 
 #include "../pso_workers_constants.hpp"
 #include "../wyrand.hpp"
@@ -51,14 +50,8 @@ const std::vector<InertiaMethodInfo> METHODS {
     {InertiaMethod::Rank, "rank", {{"w_max", 0.9}, {"w_min", 0.4}}},
 };
 
-//Connects the name of a parameter with its members in InertiaSettings (given by the user) and
-//InertiaParameters (resolved), so that all parameters can be handled in one loop.
-struct ParameterField {
-    std::string_view name;
-    std::optional<double> InertiaSettings::* given;
-    double InertiaParameters::* resolved;
-};
-constexpr ParameterField FIELDS[] {
+//All parameters, see ParameterField.
+const std::vector<ParameterField<InertiaSettings, InertiaParameters>> FIELDS {
     {"weight", &InertiaSettings::weight, &InertiaParameters::weight},
     {"w_start", &InertiaSettings::w_start, &InertiaParameters::w_start},
     {"w_end", &InertiaSettings::w_end, &InertiaParameters::w_end},
@@ -75,30 +68,6 @@ constexpr ParameterField FIELDS[] {
     {"alpha", &InertiaSettings::alpha, &InertiaParameters::alpha},
     {"beta", &InertiaSettings::beta, &InertiaParameters::beta},
 };
-
-/**
- * @brief The entry of a method in METHODS.
- */
-const InertiaMethodInfo& get_method_info(InertiaMethod method){
-    return METHODS.at(static_cast<size_t>(method));
-}
-
-/**
- * @brief Look up a parameter of a method by its name.
- *
- * @return nullptr if the method does not use this parameter.
- */
-const InertiaMethodInfo::Parameter* find_parameter(
-    const InertiaMethodInfo& info,
-    std::string_view name
-){
-    for(const auto& parameter : info.parameters){
-        if(parameter.name == name){
-            return &parameter;
-        }
-    }
-    return nullptr;
-}
 
 /**
  * @brief Whether the method has a separate inertia weight for each particle.
@@ -173,47 +142,36 @@ const std::vector<InertiaMethodInfo>& get_inertia_methods(){
 }
 
 
+const InertiaMethodInfo& get_inertia_info(InertiaMethod method){
+    return METHODS.at(static_cast<size_t>(method));
+}
+
+
+const std::vector<ParameterField<InertiaSettings, InertiaParameters>>& get_inertia_fields(){
+    return FIELDS;
+}
+
+
+bool is_adaptive(InertiaMethod method){
+    return method == InertiaMethod::SuccessRate || method == InertiaMethod::GlobalBest
+        || has_particle_inertia(method);
+}
+
+
 InertiaMethod find_inertia_method(const std::string& name){
-    std::string names;
-    for(const auto& info : METHODS){
-        if(info.name == name){
-            return info.method;
-        }
-        names += (names.empty() ? "" : ", ") + info.name;
-    }
-    throw std::invalid_argument("Unknown inertia method '" + name + "'. The methods are: " + names);
+    return method_settings::find_method("inertia", METHODS, name).method;
 }
 
 
 InertiaParameters resolve_inertia(const InertiaSettings& settings){
-    const InertiaMethodInfo& info {get_method_info(settings.method)};
-
-    InertiaParameters parameters;
-    parameters.method = settings.method;
-    for(const auto& field : FIELDS){
-        const std::optional<double>& given {settings.*field.given};
-        const auto* parameter {find_parameter(info, field.name)};
-        if(!parameter){
-            if(!given){
-                continue;
-            }
-            std::string names;
-            for(const auto& used : info.parameters){
-                names += (names.empty() ? "" : ", ") + used.name;
-            }
-            throw std::invalid_argument(
-                "Inertia method '" + info.name + "' takes "
-                + (names.empty() ? "no parameters" : names) + ", got " + std::string(field.name)
-            );
-        }
-        const double value {given.value_or(parameter->default_value)};
-        if(!std::isfinite(value)){
-            throw std::invalid_argument(
-                "Inertia: " + parameter->name + " must be a finite number!"
-            );
-        }
-        parameters.*field.resolved = value;
-    }
+    const InertiaParameters parameters {
+        method_settings::resolve_parameters(
+            "inertia",
+            get_inertia_info(settings.method),
+            FIELDS,
+            settings
+        )
+    };
 
     //Parameters that the method does not use are 0 and pass these checks.
     if(parameters.w_min > parameters.w_max){
@@ -233,24 +191,13 @@ InertiaParameters resolve_inertia(const InertiaSettings& settings){
 
 
 std::string describe_inertia(const InertiaSettings& settings){
-    const InertiaMethodInfo& info {get_method_info(settings.method)};
-    std::ostringstream out;
+    const InertiaMethodInfo& info {get_inertia_info(settings.method)};
     if(settings.method == InertiaMethod::Constant){
+        std::ostringstream out;
         out << settings.weight.value_or(info.parameters.front().default_value);
         return out.str();
     }
-    out << info.name << "(";
-    bool is_first {true};
-    for(const auto& parameter : info.parameters){
-        const auto* field {std::find_if(std::begin(FIELDS), std::end(FIELDS), [&](const auto& f){
-            return f.name == parameter.name;
-        })};
-        out << (is_first ? "" : ", ") << parameter.name << "="
-            << (settings.*field->given).value_or(parameter.default_value);
-        is_first = false;
-    }
-    out << ")";
-    return out.str();
+    return method_settings::describe_settings(info, FIELDS, settings);
 }
 
 

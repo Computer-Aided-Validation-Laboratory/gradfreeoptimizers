@@ -6,8 +6,8 @@
  * Defines the module gfo._pso. It is an internal interface: users call gfo.pso, which checks its
  * arguments and then calls one of these functions:
  *
- *  - optimize_python_objective : objective written in Python. Called once per iteration with an
- *                                array of shape (n, d), one row per particle.
+ *  - optimize_python_objective : objective written in Python. Called once per iteration and swarm
+ *                                with an array of shape (n, d), one row per particle.
  *  - optimize_problem          : one of the C++ example problems (gfo._pso.problems). No Python
  *                                code runs during the optimization.
  *  - worker functions          : Python objective on several processes, see pso_workers.hpp and
@@ -338,16 +338,53 @@ py::class_<Problem> bind_problem(py::module_& m, const char* doc, std::vector<st
 }
 
 
+/**
+ * @brief Make all parameters of a method's settings available in Python, under the names in fields.
+ */
+template <typename Settings, typename Parameters>
+void bind_parameters(
+    py::class_<Settings>& cls,
+    const std::vector<ParameterField<Settings, Parameters>>& fields
+){
+    for(const auto& field : fields){
+        cls.def_readwrite(field.name, field.given);
+    }
+}
+
+
+/**
+ * @brief All methods of one kind as a Python dict: {name: {parameter: default}}. Switches are True
+ * or False.
+ */
+template <typename Info>
+py::dict list_methods(const std::vector<Info>& methods){
+    py::dict listed;
+    for(const Info& info : methods){
+        py::dict parameters;
+        for(const MethodParameter& parameter : info.parameters){
+            if(parameter.is_switch){
+                parameters[py::str(parameter.name)] = parameter.default_value != 0.0;
+            }
+            else{
+                parameters[py::str(parameter.name)] = parameter.default_value;
+            }
+        }
+        listed[py::str(info.name)] = parameters;
+    }
+    return listed;
+}
+
+
 std::string settings_repr(const PSOSettings& s){
     std::ostringstream out;
     out << "PSOSettings(iterations=" << s.iterations << ", particles=" << s.particles
         << ", inertia=" << describe_inertia(s.inertia)
-        << ", learning=" << describe_learning(s.learning) << ", acceleration1=" << s.acceleration1
+        << ", learning=" << describe_learning(s.learning)
+        << ", multi_swarm=" << describe_multi_swarm(s.multi_swarm)
+        << ", acceleration1=" << s.acceleration1
         << ", acceleration2=" << s.acceleration2 << ", max_velocity_rate=" << s.max_velocity_rate
         << ", initial_velocity_rate=" << s.initial_velocity_rate << ", seed=" << s.seed
-        << ", default_bounds=" << (s.default_bounds ? "True" : "False")
-        << ", backend=" << (s.backend == PSOBackend::Serial ? "SERIAL" : "CPU_PARALLEL")
-        << ", threads=" << (s.threads ? std::to_string(*s.threads) : std::string("None"))
+        << ", threads=" << s.threads
         << ", verbose=" << (s.verbose ? "True" : "False")
         << ", diagnostics=" << (s.diagnostics ? "True" : "False") << ", run_dir='" << s.run_dir
         << "', optimizer_dir='" << s.optimizer_dir
@@ -373,21 +410,13 @@ PYBIND11_MODULE(_pso, m){
     m.attr("max_threads") = 1;
 #endif
 
-    //BACKEND.
-    py::enum_<PSOBackend>(
-        m,
-        "PSOBackend",
-        "How the particle loop runs: SERIAL (one thread) or CPU_PARALLEL (OpenMP)."
-    )
-        .value("SERIAL", PSOBackend::Serial)
-        .value("CPU_PARALLEL", PSOBackend::CpuParallel);
-
     //INERTIA (used by gfo/inertia_settings.py).
-    py::class_<InertiaSettings>(
+    py::class_<InertiaSettings> inertia_settings(
         m,
         "InertiaSettings",
         "How the inertia weight is set. A parameter that is None gets the method's default."
-    )
+    );
+    inertia_settings
         .def(
             py::init([](const std::string& method){
                 return InertiaSettings(find_inertia_method(method));
@@ -398,48 +427,29 @@ PYBIND11_MODULE(_pso, m){
         .def_property_readonly(
             "method",
             [](const InertiaSettings& s){
-                return get_inertia_methods().at(static_cast<size_t>(s.method)).name;
+                return get_inertia_info(s.method).name;
             }
         )
-        .def_readwrite("weight", &InertiaSettings::weight)
-        .def_readwrite("w_start", &InertiaSettings::w_start)
-        .def_readwrite("w_end", &InertiaSettings::w_end)
-        .def_readwrite("w_min", &InertiaSettings::w_min)
-        .def_readwrite("w_max", &InertiaSettings::w_max)
-        .def_readwrite("d1", &InertiaSettings::d1)
-        .def_readwrite("d2", &InertiaSettings::d2)
-        .def_readwrite("k", &InertiaSettings::k)
-        .def_readwrite("oscillating_fraction", &InertiaSettings::oscillating_fraction)
-        .def_readwrite("offset", &InertiaSettings::offset)
-        .def_readwrite("w_initial", &InertiaSettings::w_initial)
-        .def_readwrite("alpha", &InertiaSettings::alpha)
-        .def_readwrite("beta", &InertiaSettings::beta)
         .def("__repr__", [](const InertiaSettings& s){
             return "InertiaSettings(" + describe_inertia(s) + ")";
         });
+    bind_parameters(inertia_settings, get_inertia_fields());
     py::implicitly_convertible<double, InertiaSettings>();
     m.def(
         "inertia_methods",
         []{
-            py::dict methods;
-            for(const auto& info : get_inertia_methods()){
-                py::dict parameters;
-                for(const auto& parameter : info.parameters){
-                    parameters[py::str(parameter.name)] = parameter.default_value;
-                }
-                methods[py::str(info.name)] = parameters;
-            }
-            return methods;
+            return list_methods(get_inertia_methods());
         },
         "Every inertia method: {name: {parameter: default}}."
     );
 
     //LEARNING (used by gfo/learning_settings.py).
-    py::class_<LearningSettings>(
+    py::class_<LearningSettings> learning_settings(
         m,
         "LearningSettings",
         "What a particle learns from. A parameter that is None gets the method's default."
-    )
+    );
+    learning_settings
         .def(
             py::init([](const std::string& method){
                 return LearningSettings(find_learning_method(method));
@@ -452,41 +462,48 @@ PYBIND11_MODULE(_pso, m){
                 return get_learning_info(s.method).name;
             }
         )
-        .def_readwrite("refreshing_gap", &LearningSettings::refreshing_gap)
-        .def_readwrite("pc_min", &LearningSettings::pc_min)
-        .def_readwrite("pc_max", &LearningSettings::pc_max)
-        .def_readwrite("perturbation", &LearningSettings::perturbation)
-        .def_readwrite("perturbation_inertia", &LearningSettings::perturbation_inertia)
-        .def_readwrite("perturbation_std", &LearningSettings::perturbation_std)
-        .def_readwrite("ranked_probabilities", &LearningSettings::ranked_probabilities)
-        .def_readwrite("pc_max_start", &LearningSettings::pc_max_start)
-        .def_readwrite("pc_max_end", &LearningSettings::pc_max_end)
-        .def_readwrite("exploit_ratio", &LearningSettings::exploit_ratio)
-        .def_readwrite("exploit_bound", &LearningSettings::exploit_bound)
-        .def_readwrite("share_trials", &LearningSettings::share_trials)
         .def("__repr__", [](const LearningSettings& s){
             return "LearningSettings(" + describe_learning(s) + ")";
         });
+    bind_parameters(learning_settings, get_learning_fields());
     m.def(
         "learning_methods",
         []{
-            py::dict methods;
-            for(const auto& info : get_learning_methods()){
-                py::dict parameters;
-                for(const auto& parameter : info.parameters){
-                    //Switches are shown as True and False.
-                    if(parameter.is_switch){
-                        parameters[py::str(parameter.name)] = parameter.default_value != 0.0;
-                    }
-                    else{
-                        parameters[py::str(parameter.name)] = parameter.default_value;
-                    }
-                }
-                methods[py::str(info.name)] = parameters;
-            }
-            return methods;
+            return list_methods(get_learning_methods());
         },
         "Every learning method: {name: {parameter: default}}. The default inf means no limit."
+    );
+
+    //MULTI-SWARM (used by gfo/multi_swarm_settings.py).
+    py::class_<MultiSwarmSettings> multi_swarm_settings(
+        m,
+        "MultiSwarmSettings",
+        "Swarms of a run. A parameter that is None gets the method's default."
+    );
+    multi_swarm_settings
+        .def(
+            py::init([](const std::string& method){
+                return MultiSwarmSettings(find_multi_swarm_method(method));
+            }),
+            py::arg("method")
+        )
+        .def_property_readonly(
+            "method",
+            [](const MultiSwarmSettings& s){
+                return get_multi_swarm_info(s.method).name;
+            }
+        )
+        .def("__repr__", [](const MultiSwarmSettings& s){
+            return "MultiSwarmSettings(" + describe_multi_swarm(s) + ")";
+        });
+    bind_parameters(multi_swarm_settings, get_multi_swarm_fields());
+    m.def(
+        "multi_swarm_methods",
+        []{
+            return list_methods(get_multi_swarm_methods());
+        },
+        "Every multi-swarm method: {name: {parameter: default}}. The default 0 of n_swarms means "
+        "that it depends on the number of dimensions."
     );
 
     //SETTINGS.
@@ -500,13 +517,12 @@ PYBIND11_MODULE(_pso, m){
         .def_readwrite("particles", &PSOSettings::particles)
         .def_readwrite("inertia", &PSOSettings::inertia)
         .def_readwrite("learning", &PSOSettings::learning)
+        .def_readwrite("multi_swarm", &PSOSettings::multi_swarm)
         .def_readwrite("acceleration1", &PSOSettings::acceleration1)
         .def_readwrite("acceleration2", &PSOSettings::acceleration2)
         .def_readwrite("max_velocity_rate", &PSOSettings::max_velocity_rate)
         .def_readwrite("initial_velocity_rate", &PSOSettings::initial_velocity_rate)
         .def_readwrite("seed", &PSOSettings::seed)
-        .def_readwrite("default_bounds", &PSOSettings::default_bounds)
-        .def_readwrite("backend", &PSOSettings::backend)
         .def_readwrite("threads", &PSOSettings::threads)
         .def_readwrite("verbose", &PSOSettings::verbose)
         .def_readwrite("verbose_interval", &PSOSettings::verbose_interval)
@@ -591,7 +607,7 @@ PYBIND11_MODULE(_pso, m){
                 return to_numpy(*r.inertia_history);
             },
             "Inertia weight of every iteration, NaN for iteration 0 (it has no velocity update). "
-            "None if every particle has its own."
+            "None if every particle or every swarm has its own."
         )
         .def_readonly("evaluations", &PSOResult::evaluations)
         .def_readonly("diagnostics", &PSOResult::diagnostics)
@@ -624,6 +640,16 @@ PYBIND11_MODULE(_pso, m){
         py::arg("d"),
         py::arg("workers"),
         "Bytes of shared memory a worker run needs."
+    );
+    m.def(
+        "count_turn_particles",
+        [](const PSOSettings& settings, size_t d){
+            return pso_workers::count_turn_particles(pso_detail::resolve_setup(settings, d));
+        },
+        py::arg("settings"),
+        py::arg("d"),
+        "Number of particles that move at the same time: those of one swarm, or of all "
+        "swarms with parallel_swarms."
     );
     m.def(
         "prepare_worker_run",

@@ -12,10 +12,11 @@ their names, parameters and defaults. src/pso/inertia/README.md has the
 formulas and advice on when to use which method.
 """
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import Literal
 
 from gfo import _pso
+from gfo.method_settings import build_cpp_settings
 
 InertiaMethod = Literal[
     "constant",
@@ -165,15 +166,4 @@ def build_cpp_inertia(inertia: float | InertiaSettings) -> _pso.InertiaSettings:
                 "inertia must be a number or a gfo.InertiaSettings, for example "
                 f'inertia=gfo.InertiaSettings("linear"), got {inertia!r}'
             ) from None
-
-    if not isinstance(inertia.method, str):
-        raise TypeError(f"The inertia method must be a name, got {inertia.method!r}")
-    settings = _pso.InertiaSettings(inertia.method)
-    for field in fields(inertia):
-        value = getattr(inertia, field.name)
-        if field.name == "method" or value is None:
-            continue
-        if isinstance(value, str):
-            raise TypeError(f"Inertia: {field.name} must be a number, got {value!r}")
-        setattr(settings, field.name, float(value))
-    return settings
+    return build_cpp_settings("inertia", inertia, _pso.InertiaSettings)

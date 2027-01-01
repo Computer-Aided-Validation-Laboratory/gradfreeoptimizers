@@ -1,6 +1,6 @@
-# `scripts/`: tools and examples
+# `scripts/`: tools
 
-Command-line scripts that *use* gfo. None of them is part of the installed package, and they are the only place in the project that prints. Run them from the repository root with the project environment active.
+Command-line scripts that *use* gfo. None of them is part of the installed package. Run them from the repository root with the project environment active.
 
 To **learn** gfo, start with the tutorials in [`examples/`](../examples/README.md) instead. The scripts here are tools.
 
@@ -9,8 +9,9 @@ To **learn** gfo, start with the tutorials in [`examples/`](../examples/README.m
 | Build | `build.py` | Compiles the C++ extension and/or the C++ example program. |
 | Example | `example_python.py` | A tour of the Python API from start to finish. |
 | Post-processing | `plot_optimizer.py` | Turns a saved run folder into figures and animations. |
-| Benchmark | `benchmark_pymoo.py` | gfo against pymoo's PSO: same problems, budget and coefficients. |
-| Benchmark | `analyze_benchmark.py` | Turns benchmark result folders into figures, LaTeX tables and statistics. |
+| Comparison | `compare_inertia.py` | Compares all inertia methods: solved problems, errors and time. |
+
+The benchmark against pymoo and pygmo is in [`benchmarks/`](#benchmark-benchmarks).
 
 ---
 
@@ -27,10 +28,10 @@ python scripts/build.py --target all --native     # both, tuned for this CPU
 | `--target extension\|example\|all` | What to build (default `extension`). |
 | `--cxx PATH` | The compiler. Default: `$CXX`, then MSYS2 `C:/msys64/ucrt64/bin/g++.exe` on Windows, then `g++`. |
 | `--native` | `-march=native`. Results stay bit-identical (no FMA contraction), but the binary may not run on other CPUs. |
-| `--no-openmp` | Build without OpenMP. `CPU_PARALLEL` then runs on one thread. |
+| `--no-openmp` | Build without OpenMP. Everything then runs on one thread, whatever `threads` is. Worker processes still work. |
 | `--debug` | `-O0 -g`. |
 
-It needs `pybind11` (`pip install -e ".[build]"`) and a C++23 compiler. On Windows, the GCC runtime, OpenMP and winpthread are linked statically, so the module needs no MSYS2 DLLs at run time.
+It runs CMake with the sources and flags from `CMakeLists.txt`, and only compiles what changed. It needs `pybind11`, `cmake` and `ninja` (`pip install -e ".[build]"`) and a C++23 compiler. On Windows, the GCC runtime, OpenMP and winpthread are linked statically, so the module needs no MSYS2 DLLs at run time.
 
 ## Example: `example_python.py`
 
@@ -79,50 +80,52 @@ The script is a thin wrapper around `gfo.post.save_optimizer_figures`.
 
 > Made by examples [03](../examples/03_watch_the_swarm.py) and [08](../examples/08_one_and_three_dimensions.py), which show the same steps in Python.
 
-## Benchmark: `benchmark_pymoo.py` → `analyze_benchmark.py`
-
-<!-- NOTE: these two scripts are still being changed; check the details below before publishing. -->
+## Comparison: `compare_inertia.py`
 
 ```bash
-pip install -e ".[benchmark]"                                  # pymoo
-
-python scripts/benchmark_pymoo.py --quick                      # smoke test, seconds
-python scripts/benchmark_pymoo.py                              # 7 problems x d = 2, 10, 30 x 20 runs x 2000 iterations
-python scripts/benchmark_pymoo.py --dims 10 --only Rastrigin Ackley --runs 5
-python scripts/benchmark_pymoo.py --mode elementwise
-
-python scripts/analyze_benchmark.py benchmark_results/<folder> [more folders] --output benchmark/study
+python scripts/compare_inertia.py
+python scripts/compare_inertia.py --seeds 10 --iterations 1000
 ```
 
-**Backends** (choose with `--backends`; all run by default):
+Runs all 14 inertia methods with their default parameters on the C++ example problems (30 seeds and 500 iterations by default). It prints three Markdown tables: how often each method solved a problem, the median errors in 10 dimensions, and the time of one iteration. The results are discussed in [src/pso/inertia/README.md](../src/pso/inertia/README.md#5-quick-comparison).
 
-| Backend | What runs |
-|---|---|
-| `pymoo` | pymoo's PSO (pure Python) on the Python example problem. |
-| `gfo-py` | gfo on the **same** Python problem object. |
-| `gfo-cpp` | gfo on the problem's C++ twin. The whole run is in C++. |
-| `gfo-py-par`, `gfo-cpp-par` | The same two with `EBackend.CPU_PARALLEL` on `--threads` threads. They give bit-identical results to their serial twins, and only the time differs. |
+## Benchmark: `benchmarks/`
+
+The benchmark has its own folder at the repository root. It compares gfo with the PSOs of pymoo and pygmo.
+
+```bash
+pip install -e ".[benchmark]"                                                          # pymoo
+
+python benchmarks/run_benchmark.py --group point --quick --output results/smoke        # short test
+python benchmarks/run_benchmark.py --group vectorized --output results/vectorized      # full run
+python benchmarks/run_benchmark.py --group cpp --dims 10 30 --output results/cpp
+
+python benchmarks/analyze_results.py results/cpp results/vectorized --output summary
+```
+
+pygmo only runs on Linux (WSL on Windows) and isn't part of the extra. It needs NumPy < 2. Without it, choose the other setups with `--setups`, such as `--setups pymoo gfo-py gfo-py-workers`.
+
+**Groups** (`--group`), by how the objective is called:
+
+| Group | Objective | Libraries |
+|---|---|---|
+| `cpp` | in C++ | pygmo, gfo |
+| `vectorized` | Python, many points per call | pymoo, pygmo, gfo |
+| `point` | Python, one point per call | pymoo, pygmo, gfo |
+
+Each group runs every library on one core and on several. `benchmarks/harness/registry.py` lists all setups.
 
 **What is kept equal:**
-- **Budget:** `n = max(20, 10 d)` particles × `iterations`. Evaluation counts, and the points actually evaluated, are checked after every run, and a mismatch is flagged.
-- **Coefficients:** inertia, both accelerations and the velocity clamp. pymoo runs with `adaptive=False` and `pertube_best=False`, and with uniform random initial positions (`--pymoo-lhs` restores its [..](...))
-- **The objective:** `pymoo` and `gfo-py` call the same Python object through the same counting wrapper. `gfo-cpp`'s problem is checked against it beforehand.
-- **Timing:** runs are interleaved with a rotating backend order, every backend gets a warm-up, and garbage is collected before each timed run.
-
-`--mode vectorized` (the default) compares pymoo's `Problem` with gfo's batch objective. `--mode elementwise` compares `ElementwiseProblem` with `vectorized=False`.
+- **Budget:** `n = max(20, 10 d)` particles × `iterations`. Evaluation counts are checked after every run, from the library and from the points the objective saw.
+- **Coefficients:** inertia, both accelerations and the velocity clamp.
+- **The objective:** the same Python object, or the same formula and bounds in C++, checked on random points beforehand.
+- **Timing:** every setup gets a warm-up, the setups take turns in rotating order, and garbage is collected before each timed run.
 
 **Differences that remain by design:**
 - initial velocities;
 - gfo moves the swarm once before its first evaluation (see `src/pso/README.md`, section 1.4);
 - boundary handling: gfo clamps to the wall and reflects the velocity, while pymoo resamples and repairs.
 
-**Output:**
-- `benchmark_pymoo.py` writes `benchmark_results/<timestamp>_<mode>/` (or `--output`): `runs.csv`, `summary.csv`, `convergence.npz`, `config.json`, `speedup.png` and `accuracy.png`.
-- `analyze_benchmark.py` merges any number of those folders and writes:
-  - `figures/`: convergence, time and error per problem, speedup against pymoo, parallel against serial, time per evaluation, success rates;
-  - `tables/`: booktabs LaTeX, ready for `\input`;
-  - `stats.json`.
+Results are saved after every problem and dimension, so the same command continues an interrupted benchmark. `analyze_results.py` writes `summary.csv` (times, speedups, successes, errors and p-values) and one `speedup_<group>.png` per group. It reports results only, not interpretation.
 
-  It reports results only, not interpretation.
-
-Other benchmark options: `--iterations`, `--runs`, `--tol` (success threshold, default 1e-4), `--seed-base`, `--no-objective-timing`, `--no-save`, `--no-plots`, `--show`, `-q`.
+Other options of `run_benchmark.py`: `--problems`, `--dims` (default 2, 10, 30, 50), `--iterations` (default 1000), `--runs` (default 10), `--heavy-runs`, `--cores`, `-q`.

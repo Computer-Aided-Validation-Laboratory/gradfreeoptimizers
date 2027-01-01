@@ -98,10 +98,15 @@ void print_start_banner(
     const auto& line {separator()};
     std::cout << line << "\n" << "PARTICLE SWARM OPTIMIZATION" << "\n" << line << "\n";
     std::cout << " | Particles = " << settings.particles << " | Dimensions = " << ndims
-              << " | Iterations = " << settings.iterations << " | Backend = "
-              << (settings.backend == PSOBackend::Serial ? "serial" : "CPU parallel")
-              << " | Threads = " << threads
+              << " | Iterations = " << settings.iterations << " | Threads = " << threads
               << " | Objective = " << (batch ? "batch (one call per iteration)" : "C++") << " |\n";
+    const MultiSwarmParameters multi_swarm {resolve_multi_swarm(settings.multi_swarm, ndims)};
+    const size_t nswarms {split_dimensions(multi_swarm, ndims, settings.particles).size()};
+    if(nswarms > 1){
+        std::cout << " | Multi-swarm = " << describe_multi_swarm(settings.multi_swarm)
+                  << " | Swarms = " << nswarms << " with " << settings.particles
+                  << " particles each, taking turns in every iteration |\n";
+    }
     std::cout << " | Learning = " << describe_learning(settings.learning)
               << " | Inertia = " << describe_inertia(settings.inertia)
               << " | Acceleration 1 = " << settings.acceleration1
@@ -109,14 +114,14 @@ void print_start_banner(
               << " | Max velocity rate = " << settings.max_velocity_rate
               << " | Initial velocity rate = " << settings.initial_velocity_rate
               << " | Seed = " << settings.seed << " |\n";
-    std::cout << " | Bounds = " << (settings.default_bounds ? "unit hypercube" : "physical")
-              << " | Diagnostics = " << (settings.diagnostics ? "on" : "off");
+    std::cout << " | Diagnostics = " << (settings.diagnostics ? "on" : "off");
     if(settings.save_loss || settings.save_history){
         std::cout << " | Output folder = " << output_folder.string();
     }
     if(settings.save_history){
         std::cout << " | history.csv: "
-                  << settings.particles * static_cast<size_t>(settings.iterations) << " rows of "
+                  << nswarms * settings.particles * static_cast<size_t>(settings.iterations)
+                  << " rows of "
                   << ndims + 3 << " values";
     }
     std::cout << " |\n" << line << std::endl;
@@ -253,14 +258,15 @@ std::ofstream open_history_file(const std::filesystem::path& folder, size_t ndim
 void append_history(
     std::ofstream& file,
     int iteration,
-    const std::vector<double>& xphys,
+    size_t first_particle,
+    const std::vector<double>& points,
     const std::vector<double>& fvals,
     size_t ndims
 ){
     for(size_t particle_idx = 0; particle_idx < fvals.size(); ++particle_idx){
-        file << iteration << "," << particle_idx;
+        file << iteration << "," << first_particle + particle_idx;
         for(size_t d = 0; d < ndims; ++d){
-            file << "," << xphys[particle_idx * ndims + d];
+            file << "," << points[particle_idx * ndims + d];
         }
         file << "," << fvals[particle_idx] << "\n";
     }

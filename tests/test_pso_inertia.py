@@ -48,7 +48,7 @@ from tolerances import IMPLEMENTATION_RTOL
 METHODS: dict[str, dict[str, float]] = _pso.inertia_methods()
 SCHEDULED_METHODS = [name for name in METHODS if name not in SWARM_METHODS]
 PER_PARTICLE_METHODS = ("iteration_fitness", "rank")
-README = Path(gfo.__file__).resolve().parents[1] / "pso" / "inertia" / "README.md"
+README = Path(__file__).resolve().parents[1] / "src" / "pso" / "inertia" / "README.md"
 
 RUN = {"d": 3, "n_particles": 14, "iterations": 40, "seed": 7}
 COEFFICIENTS = {

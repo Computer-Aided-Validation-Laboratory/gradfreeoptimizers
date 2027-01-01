@@ -271,7 +271,7 @@ Only the improved particles are sorted, then merged back in one pass. One iterat
 ### Adding a method
 
 1. Add a value to `InertiaMethod` (`inertia.hpp`), and a row with its name, parameters and defaults to `METHODS` (`inertia.cpp`), at the same place in the order.
-2. A new parameter also needs a field in `InertiaSettings` and `InertiaParameters`, a row in `FIELDS`, a line in `pso_bindings.cpp` and a field in `gfo/inertia_settings.py`.
+2. A new parameter also needs a field in `InertiaSettings` and `InertiaParameters`, a row in `FIELDS` and a field in `gfo/inertia_settings.py`. The checks, the text output and the Python binding use these tables (`../method_settings.hpp`).
 3. Write the formula as a `case`: in `initialize` if it is known before the run, otherwise in `finish_iteration` (and in `record_value`, with `uses_values`, if it needs every particle's value).
 4. Add the name to `InertiaMethod` in `gfo/inertia_settings.py` and to the table in its docstring.
 5. Write the formula again, independently, in `tests/reference_inertia.py`, add the method to the tables in `tests/test_pso_inertia.py`, and describe it here.

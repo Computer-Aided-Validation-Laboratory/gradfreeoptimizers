@@ -295,22 +295,3 @@ def test_low_level_binding_matches_gfo_pso(name: str) -> None:
         friendly,
         _pso.optimize_python_objective(problem.evaluate, 3, lo, hi, settings),
     )
-
-
-def test_low_level_default_bounds_search_the_unit_box() -> None:
-    """default_bounds=True ignores lo and hi and searches the unit box.
-
-    Only reachable through the low-level binding, gfo.pso always passes bounds.
-    The bounds passed here are empty (invalid) on purpose: they must not even
-    be checked.
-    """
-    settings = _pso.PSOSettings()
-    settings.particles = 8
-    settings.iterations = 20
-    settings.default_bounds = True
-    recorder = SwarmRecorder(evaluate_unit_rastrigin)
-    # The bounds are ignored, even invalid ones.
-    _pso.optimize_python_objective(recorder.evaluate, 2, [], [], settings)
-    points = recorder.stack_points()
-
-    assert np.all((points >= 0.0) & (points <= 1.0))

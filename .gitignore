@@ -225,7 +225,13 @@ __marimo__/
 benchmark_results/
 *_post/
 cpp_example_run/
+wheelhouse/
 python_example_run/
 benchmark/
 archive/
 figures/
+
+# Pages that Sphinx makes from the docstrings and the examples.
+docs/source/api/generated/
+docs/source/examples/pso/
+docs/source/sg_execution_times.rst

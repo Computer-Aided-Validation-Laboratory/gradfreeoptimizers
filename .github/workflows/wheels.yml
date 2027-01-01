@@ -1,0 +1,118 @@
+# Build the files for PyPI: one wheel per system and Python version, and the source package.
+#
+# cibuildwheel builds every wheel, installs it in a clean environment and tests it. Its settings
+# are in pyproject.toml ([tool.cibuildwheel]).
+#
+# The result is attached to the run as the artifact "dist". Nothing is uploaded to PyPI.
+
+name: wheels
+
+on:
+  # Only when something changes that affects packaging, because this takes long.
+  push:
+    paths:
+      - CMakeLists.txt
+      - pyproject.toml
+      - .github/workflows/wheels.yml
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Wheels ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86_64, os: ubuntu-latest }
+          - { name: Linux arm64, os: ubuntu-24.04-arm }
+          - { name: Windows x86_64, os: windows-latest }
+          # The oldest macOS available, because a wheel only works on the macOS it was built on
+          # and newer ones. Must match MACOSX_DEPLOYMENT_TARGET in pyproject.toml.
+          # No Intel Macs: Homebrew no longer has OpenMP for them. gfo can be built from source.
+          - { name: macOS arm64, os: macos-15 }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install GCC (Windows)
+        if: runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          # The gcc package comes without OpenMP (libgomp).
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libgomp
+
+      - name: Put GCC on the PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" >> "$GITHUB_PATH"
+
+      - uses: pypa/cibuildwheel@v4.4.0
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: Source package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build the source package, and a wheel from it to check that nothing is missing
+        run: |
+          python -m pip install build
+          python -m build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-package
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  dist:
+    name: Collect and check
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Check the metadata and the description for PyPI
+        run: |
+          python -m pip install twine
+          ls -l dist
+          python -m twine check --strict dist/*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error

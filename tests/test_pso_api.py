@@ -32,9 +32,7 @@ def test_python_defaults_match_the_cpp_defaults() -> None:
     )
     assert settings.seed == pso_defaults.DEFAULT_SEED
     assert settings.optimizer_dir == pso_defaults.DEFAULT_OPTIMIZER_DIR
-    assert not settings.default_bounds
-    assert settings.backend == gfo._pso.PSOBackend.SERIAL
-    assert settings.threads is None
+    assert settings.threads == 1
 
 
 def test_result_fields() -> None:
@@ -323,10 +321,10 @@ def test_physical_cores_are_counted() -> None:
     assert 1 <= count_physical_cores() <= logical_cores
 
 
-def test_low_level_threads_with_the_serial_backend_raise() -> None:
+def test_low_level_threads_below_one_raise() -> None:
     settings = gfo.PSOSettings()
-    settings.threads = 2
-    with pytest.raises(ValueError, match="CpuParallel"):
+    settings.threads = 0
+    with pytest.raises(ValueError, match="threads must be at least 1"):
         gfo._pso.optimize_problem(
             gfo.cpp_problems.Sphere(), 2, [0.0, 0.0], [1.0, 1.0], settings
         )

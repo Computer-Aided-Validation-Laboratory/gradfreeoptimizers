@@ -1,0 +1,12 @@
+# Build the website: pip install -r docs/requirements.txt
+#   python -m sphinx -W docs/source docs/build/html
+# The API pages are made from the installed package, so build gfo first (README.md).
+# Preview that refreshes by itself, at http://127.0.0.1:8000:
+#   sphinx-autobuild docs/source docs/build/html
+sphinx
+furo
+sphinx-copybutton
+sphinx-design
+sphinx-gallery
+sphinxcontrib-bibtex
+sphinx-autobuild

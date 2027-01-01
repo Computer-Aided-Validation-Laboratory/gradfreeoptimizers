@@ -14,10 +14,11 @@ on when to use which method.
 """
 
 import warnings
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from gfo import _pso
+from gfo.method_settings import build_cpp_settings
 
 LearningMethod = Literal[
     "standard", "comprehensive", "enhanced_comprehensive", "dimensional"
@@ -208,15 +209,5 @@ def build_cpp_learning(learning: LearningSettings) -> _pso.LearningSettings:
             "learning must be a gfo.LearningSettings, for example "
             f'learning=gfo.LearningSettings("comprehensive"), got {learning!r}'
         )
-    if not isinstance(learning.method, str):
-        raise TypeError(f"The learning method must be a name, got {learning.method!r}")
     learning = replace_disabled_eclpso(learning)
-    settings = _pso.LearningSettings(learning.method)
-    for field in fields(learning):
-        value = getattr(learning, field.name)
-        if field.name == "method" or value is None:
-            continue
-        if isinstance(value, str):
-            raise TypeError(f"Learning: {field.name} must be a number, got {value!r}")
-        setattr(settings, field.name, float(value))
-    return settings
+    return build_cpp_settings("learning", learning, _pso.LearningSettings)

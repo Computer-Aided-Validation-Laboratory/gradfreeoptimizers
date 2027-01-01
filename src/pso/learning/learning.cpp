@@ -17,9 +17,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <sstream>
 #include <stdexcept>
-#include <string_view>
 
 #include "../pso_workers_constants.hpp"
 #include "../wyrand.hpp"
@@ -30,6 +28,12 @@ namespace {
 
 //Default of a limit that is only applied if the user sets it.
 constexpr double NO_LIMIT {std::numeric_limits<double>::infinity()};
+
+//Conditions for a parameter to have an effect, see NeededSwitch.
+const NeededSwitch ALWAYS {};
+const NeededSwitch WITH_PERTURBATION {"perturbation", true};
+const NeededSwitch WITH_RANKED_PROBABILITIES {"ranked_probabilities", true};
+const NeededSwitch WITH_FIXED_PROBABILITIES {"ranked_probabilities", false};
 
 //Properties of all methods, see LearningMethodInfo. Must be in the order of LearningMethod, because
 //the enum value is used as the index.
@@ -57,13 +61,13 @@ const std::vector<LearningMethodInfo> METHODS {
      .parameters =
          {{"refreshing_gap", 7.0},
           {"pc_min", 0.05},
-          {"pc_max", 0.5, ParameterUse::WithFixedProbabilities},
-          {"perturbation", 1.0, ParameterUse::Always, true},
-          {"perturbation_inertia", 0.5, ParameterUse::WithPerturbation},
-          {"perturbation_std", 0.65, ParameterUse::WithPerturbation},
-          {"ranked_probabilities", 1.0, ParameterUse::Always, true},
-          {"pc_max_start", 0.3, ParameterUse::WithRankedProbabilities},
-          {"pc_max_end", 0.75, ParameterUse::WithRankedProbabilities},
+          {"pc_max", 0.5, WITH_FIXED_PROBABILITIES},
+          {"perturbation", 1.0, ALWAYS, true},
+          {"perturbation_inertia", 0.5, WITH_PERTURBATION},
+          {"perturbation_std", 0.65, WITH_PERTURBATION},
+          {"ranked_probabilities", 1.0, ALWAYS, true},
+          {"pc_max_start", 0.3, WITH_RANKED_PROBABILITIES},
+          {"pc_max_end", 0.75, WITH_RANKED_PROBABILITIES},
           {"exploit_ratio", 0.002},
           {"exploit_bound", NO_LIMIT}},
      .min_particles = 3,
@@ -74,7 +78,7 @@ const std::vector<LearningMethodInfo> METHODS {
      .uses_trials = false},
     {.method = LearningMethod::Dimensional,
      .name = "dimensional",
-     .parameters = {{"share_trials", 1.0, ParameterUse::Always, true}},
+     .parameters = {{"share_trials", 1.0, ALWAYS, true}},
      .min_particles = 1,
      .has_social_pull = true,
      .uses_exemplars = false,
@@ -83,14 +87,8 @@ const std::vector<LearningMethodInfo> METHODS {
      .uses_trials = true},
 };
 
-//Connects the name of a parameter with its members in LearningSettings (given by the user) and
-//LearningParameters (resolved), so that all parameters can be handled in one loop.
-struct ParameterField {
-    std::string_view name;
-    std::optional<double> LearningSettings::* given;
-    double LearningParameters::* resolved;
-};
-constexpr ParameterField FIELDS[] {
+//All parameters, see ParameterField.
+const std::vector<ParameterField<LearningSettings, LearningParameters>> FIELDS {
     {"refreshing_gap", &LearningSettings::refreshing_gap, &LearningParameters::refreshing_gap},
     {"pc_min", &LearningSettings::pc_min, &LearningParameters::pc_min},
     {"pc_max", &LearningSettings::pc_max, &LearningParameters::pc_max},
@@ -119,23 +117,6 @@ bool is_on(const std::optional<double>& given){
 }
 
 /**
- * @brief Whether a parameter has an effect with the switches of these settings.
- */
-bool is_used(ParameterUse use, const LearningSettings& settings){
-    switch(use){
-        case ParameterUse::Always:
-            return true;
-        case ParameterUse::WithPerturbation:
-            return is_on(settings.perturbation);
-        case ParameterUse::WithRankedProbabilities:
-            return is_on(settings.ranked_probabilities);
-        case ParameterUse::WithFixedProbabilities:
-            return !is_on(settings.ranked_probabilities);
-    }
-    return true;
-}
-
-/**
  * @brief The settings that the run really uses: those of Comprehensive if both parts of
  * EnhancedComprehensive are off, otherwise the same.
  */
@@ -155,7 +136,7 @@ LearningSettings reduce_settings(const LearningSettings& settings){
  * (exp(10 place / (n - 1)) - 1) / (exp(10) - 1), with place = 0 for the first particle. The papers
  * count from 1 and have place - 1 instead. The curve rises slowly at first, so most particles rely
  * on their own best and only the last ones learn much from others. n - 1 is never 0:
- * validate_and_build_bounds rejects swarms smaller than min_particles.
+ * validate_run rejects swarms smaller than min_particles.
  */
 double calc_rise(size_t place, size_t nparticles){
     const double last {static_cast<double>(nparticles - 1)};
@@ -184,8 +165,10 @@ constexpr size_t count_doubles(size_t count){
 //RANDOM NUMBERS. All parts of a run share one random stream, each starting at its own position:
 //      0            swarm and velocity updates (pso_detail::first_draw)
 //      2^63         inertia weights (inertia.cpp)
+//      2^63 + 2^61  exchange between swarms (multi_swarm.cpp)
 //      2^63 + 2^62  learning method
-//Here every (iteration, particle) pair has 3 * ndims + 2 consecutive numbers:
+//Here every (iteration, particle) pair has 3 * total_ndims + 2 consecutive numbers (see
+//wyrand::ParticleNumbering). A swarm with ndims dimensions uses the first 3 * ndims + 2 of them:
 //      3 * d        whether to learn from another particle in dimension d
 //      3 * d + 1    first candidate for dimension d
 //      3 * d + 2    second candidate for dimension d
@@ -256,17 +239,13 @@ const LearningMethodInfo& get_learning_info(LearningMethod method){
 }
 
 
+const std::vector<ParameterField<LearningSettings, LearningParameters>>& get_learning_fields(){
+    return FIELDS;
+}
+
+
 LearningMethod find_learning_method(const std::string& name){
-    std::string names;
-    for(const auto& info : METHODS){
-        if(info.name == name){
-            return info.method;
-        }
-        names += (names.empty() ? "" : ", ") + info.name;
-    }
-    throw std::invalid_argument(
-        "Unknown learning method '" + name + "'. The methods are: " + names
-    );
+    return method_settings::find_method("learning", METHODS, name).method;
 }
 
 
@@ -278,48 +257,14 @@ bool is_reduced_to_comprehensive(const LearningSettings& settings){
 
 LearningParameters resolve_learning(const LearningSettings& user_settings){
     const LearningSettings settings {reduce_settings(user_settings)};
-    const LearningMethodInfo& info {get_learning_info(settings.method)};
-
-    LearningParameters parameters;
-    parameters.method = settings.method;
-    for(const auto& field : FIELDS){
-        const std::optional<double>& given {settings.*field.given};
-        const auto parameter {
-            std::find_if(info.parameters.begin(), info.parameters.end(), [&](const auto& p){
-                return p.name == field.name;
-            })
-        };
-        if(parameter == info.parameters.end()){
-            if(!given){
-                continue;
-            }
-            throw std::invalid_argument(
-                "Learning method '" + info.name + "' does not use " + std::string(field.name) + "!"
-            );
-        }
-        if(!is_used(parameter->use, settings)){
-            if(!given){
-                continue;
-            }
-            throw std::invalid_argument(
-                "Learning: " + parameter->name + " has no effect with perturbation="
-                + (is_on(settings.perturbation) ? "on" : "off") + " and ranked_probabilities="
-                + (is_on(settings.ranked_probabilities) ? "on" : "off") + "!"
-            );
-        }
-        if(given && !std::isfinite(*given)){
-            throw std::invalid_argument(
-                "Learning: " + parameter->name + " must be a finite number!"
-            );
-        }
-        const double value {given.value_or(parameter->default_value)};
-        if(parameter->is_switch && value != 0.0 && value != 1.0){
-            throw std::invalid_argument(
-                "Learning: " + parameter->name + " must be true or false!"
-            );
-        }
-        parameters.*field.resolved = value;
-    }
+    const LearningParameters parameters {
+        method_settings::resolve_parameters(
+            "learning",
+            get_learning_info(settings.method),
+            FIELDS,
+            settings
+        )
+    };
 
     //Parameters that the method does not use are 0 and pass these checks. The upper limit keeps the
     //gap within the range of the 4-byte counter.
@@ -362,34 +307,11 @@ LearningParameters resolve_learning(const LearningSettings& user_settings){
 
 std::string describe_learning(const LearningSettings& user_settings){
     const LearningSettings settings {reduce_settings(user_settings)};
-    const LearningMethodInfo& info {get_learning_info(settings.method)};
-    std::ostringstream out;
-    out << info.name;
-    std::string separator {"("};
-    for(const auto& parameter : info.parameters){
-        if(!is_used(parameter.use, settings)){
-            continue;
-        }
-        const auto* field {std::find_if(std::begin(FIELDS), std::end(FIELDS), [&](const auto& f){
-            return f.name == parameter.name;
-        })};
-        const double value {(settings.*field->given).value_or(parameter.default_value)};
-        out << separator << parameter.name << "=";
-        if(parameter.is_switch){
-            out << (value != 0.0 ? "on" : "off");
-        }
-        else if(value == NO_LIMIT){
-            out << "off";
-        }
-        else{
-            out << value;
-        }
-        separator = ", ";
-    }
-    if(!info.parameters.empty()){
-        out << ")";
-    }
-    return out.str();
+    return method_settings::describe_settings(
+        get_learning_info(settings.method),
+        FIELDS,
+        settings
+    );
 }
 
 
@@ -431,11 +353,13 @@ LearningState::LearningState(
     const LearningParameters& parameters_,
     size_t nparticles_,
     size_t ndims_,
+    const wyrand::ParticleNumbering& numbering_,
     double* shared_memory
 )
     : parameters(parameters_),
       nparticles(nparticles_),
       ndims(ndims_),
+      numbering(numbering_),
       reads_other_bests(get_learning_info(parameters_.method).reads_other_bests),
       uses_intervals(get_learning_info(parameters_.method).uses_intervals),
       uses_trials(get_learning_info(parameters_.method).uses_trials),
@@ -603,9 +527,9 @@ void LearningState::choose_exemplars(
 ){
 
     //draw(k) is random number k of this particle in this iteration, see FIRST_LEARNING_DRAW.
-    const std::uint64_t numbers_per_cell {3 * static_cast<std::uint64_t>(ndims) + 2};
+    const std::uint64_t numbers_per_cell {3 * numbering.total_ndims + 2};
     const std::uint64_t cell {
-        wyrand::calc_cell(static_cast<std::uint64_t>(iteration), particle_idx)
+        numbering.get_cell(static_cast<std::uint64_t>(iteration), particle_idx)
     };
     const std::uint64_t first {FIRST_LEARNING_DRAW + numbers_per_cell * cell};
     auto draw = [&](std::uint64_t place){

@@ -136,7 +136,10 @@ def calc_finite_mean(values: np.ndarray) -> float | None:
 
 
 def calc_reference_weights(
-    method: str, parameters: dict[str, float], values: np.ndarray
+    method: str,
+    parameters: dict[str, float],
+    values: np.ndarray,
+    gbest_val: float | None = None,
 ) -> np.ndarray:
     """Weights of the next iteration for a method that depends on the swarm.
 
@@ -148,6 +151,9 @@ def calc_reference_weights(
         Every parameter of the method.
     values : np.ndarray
         Every objective value so far, shape (finished iterations, n).
+    gbest_val : float, optional
+        Value of the global best. Only needed with several swarms, where the
+        other swarms can improve it. By default the smallest value so far.
 
     Returns
     -------
@@ -169,7 +175,8 @@ def calc_reference_weights(
             return np.full(n, p["w_min"] + (p["w_max"] - p["w_min"]) * rate)
         case "global_best":
             mean: float | None = calc_finite_mean(pbest)
-            ratio: float = 0.0 if mean is None else calc_ratio(float(pbest.min()), mean)
+            best_val: float = float(pbest.min()) if gbest_val is None else gbest_val
+            ratio: float = 0.0 if mean is None else calc_ratio(best_val, mean)
             return np.full(n, p["offset"] - ratio)
         case "iteration_fitness":
             latest: np.ndarray = values[-1]
