@@ -33,7 +33,8 @@ constexpr size_t round_to_cache_line(size_t doubles){
 //A worker that waits for the others checks repeatedly whether it can continue:
 //  1. SPIN_ROUNDS times without a pause. Reacts fastest, but keeps the core busy.
 //  2. YIELD_ROUNDS times, offering the core to other programs in between.
-//  3. Then every SLEEP_TIME, which frees the core but reacts later.
+//  3. Then every SLEEP_TIME, which frees the core but reacts later. Windows cannot sleep for less
+//     than about 0.5 ms, see short_sleep.hpp.
 //Waiting usually ends in the first step. The others matter when a worker is held up for longer,
 //e.g. by a slow call of the objective.
 inline constexpr int SPIN_ROUNDS {2000};

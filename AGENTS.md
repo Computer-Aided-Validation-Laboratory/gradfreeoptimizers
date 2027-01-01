@@ -125,7 +125,7 @@ Follow "Adding a method" in `src/pso/inertia/README.md`, or "Adding something ne
 - `.github/workflows/tests.yml` installs gfo and runs the tests on Linux, Windows and macOS, with the oldest and newest Python.
 - `.github/workflows/wheels.yml` builds and tests the wheels and the source package. It doesn't upload anything to PyPI. The settings are in `pyproject.toml` (`[tool.cibuildwheel]`).
 - The version is only in `src/gfo/__init__.py`.
-- Compilers: GCC 11 or newer and Clang. On Windows it is GCC from MSYS2 (ucrt64), linked statically, so that no DLLs are needed. MSVC has never been tested.
+- Compilers: GCC 11 or newer and Clang. On Windows it is GCC from MSYS2 (ucrt64), linked statically, so that no DLLs are needed. OpenMP is a package of its own there: `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp`. MSVC has never been tested.
 - macOS needs `brew install libomp`.
 
 ## Known traps
@@ -133,6 +133,7 @@ Follow "Adding a method" in `src/pso/inertia/README.md`, or "Adding something ne
 - **"Permission denied" when linking on Windows:** a running Python process has the extension open. Close it first.
 - **g++ fails without a message in Git Bash:** Git's own DLLs come first on the `PATH`. `scripts/build.py` handles this. For `pip install`, use PowerShell, or put `C:/msys64/ucrt64/bin` first.
 - **pip picks Visual Studio on Windows:** set `CXX=g++` and `CMAKE_GENERATOR=Ninja`.
+- **Python and numpy functions in the reference engine:** they can be compiled with fused multiply-add and differ from gfo in the last bit, depending on the system and the Python version. If a bit-for-bit test fails on only one of them, check the reference first.
 - **Worker processes that don't pay off:** for a cheap objective and a small swarm, one core is faster. On Windows, starting and joining many threads costs tens of microseconds per iteration.
 - **Timing long runs:** a swarm that has converged calculates with denormal numbers, which can be several times slower. Measure short runs with a shifted minimum, and alternate the versions: laptops vary by more than 10 % between runs.
 - **Minimum in the middle of the box:** it flatters some methods. Shift the problem when comparing.

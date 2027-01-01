@@ -49,7 +49,10 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc
+          # The gcc package comes without OpenMP (libgomp).
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libgomp
 
       - name: Select GCC instead of Visual Studio (Windows)
         if: runner.os == 'Windows'

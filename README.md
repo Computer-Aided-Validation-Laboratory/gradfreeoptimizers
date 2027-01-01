@@ -24,7 +24,7 @@ Currently, this library is v0.1 which includes only a basic particle swarm optim
 
 ## Install
 
-gfo is built from source. It needs Python ≥ 3.10 and a C++23 compiler with OpenMP (on Windows, MSYS2 ucrt64 g++).
+gfo is built from source. It needs Python ≥ 3.10 and a C++23 compiler with OpenMP (on Windows, MSYS2 ucrt64 g++). In MSYS2, OpenMP is a separate package, so install both: `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp`.
 
 ```bash
 git clone https://github.com/Computer-Aided-Validation-Laboratory/gradfreeoptimizers.git

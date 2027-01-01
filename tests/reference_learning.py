@@ -10,9 +10,11 @@ Each method has a function that builds the ``learning`` argument of
 ``run_reference_pso``.
 """
 
+import importlib.util
 import math
+import sys
 from collections.abc import Callable
-from statistics import NormalDist
+from unittest import mock
 
 import numpy as np
 
@@ -154,6 +156,24 @@ def build_comprehensive_rule(
 #### ECLPSO ####
 
 
+def load_pure_python_inv_cdf() -> Callable[[float], float]:
+    """``NormalDist().inv_cdf`` of the standard library, without its C version.
+
+    Python replaces this function by one in C, where the compiler may use fused
+    multiply-add (it does in Python 3.15 for macOS on ARM). That changes the last
+    bits. In pure Python, every operation is rounded on its own, as in the engine.
+    """
+    spec = importlib.util.find_spec("statistics")
+    statistics = importlib.util.module_from_spec(spec)
+    # None makes the import of the C version fail, and the Python version stays.
+    with mock.patch.dict(sys.modules, {"_statistics": None}):
+        spec.loader.exec_module(statistics)
+    return statistics.NormalDist().inv_cdf
+
+
+calc_inv_cdf: Callable[[float], float] = load_pure_python_inv_cdf()
+
+
 def calc_ranks(pbest_values: np.ndarray) -> list[int]:
     """Rank of every particle, 1 is the best. Ties go to the lower index."""
     order: list[int] = sorted(
@@ -236,7 +256,7 @@ def build_enhanced_rule(
         center: np.ndarray = (lowest + highest) / 2.0
         for jj, kk in zip(*np.nonzero(np.broadcast_to(is_exploited, (n, d)))):
             uniform: float = swarm.r2[jj, kk]
-            deviation: float = NormalDist().inv_cdf(uniform) if uniform > 0 else -10.0
+            deviation: float = calc_inv_cdf(uniform) if uniform > 0 else -10.0
             deviation = min(max(deviation, -10.0), 10.0)
             eta: float = 1.0 + parameters["perturbation_std"] * deviation
             learned[jj, kk] = learned[jj, kk] + eta * (center[kk] - learned[jj, kk])

@@ -77,6 +77,7 @@
 
 #include "pso.hpp"
 #include "pso_workers_constants.hpp"
+#include "short_sleep.hpp"
 
 namespace pso_workers {
 
@@ -383,9 +384,14 @@ inline void prepare_run(
  * Checks in a tight loop at first, then gives other programs a chance to run, then sleeps between
  * the checks (see pso_workers_constants.hpp).
  *
+ * @param short_sleep The timer of this worker.
  * @return False if the run was aborted.
  */
-inline bool wait_for_iteration(const SharedRun& run, int finished){
+inline bool wait_for_iteration(
+    const SharedRun& run,
+    int finished,
+    ShortSleep& short_sleep
+){
     for(int round = 0; run.finished.load(std::memory_order_acquire) < finished; ++round){
         if(run.aborted.load(std::memory_order_relaxed)){
             return false;
@@ -400,7 +406,7 @@ inline bool wait_for_iteration(const SharedRun& run, int finished){
             std::this_thread::yield();
         }
         else{
-            std::this_thread::sleep_for(SLEEP_TIME);
+            short_sleep.sleep(SLEEP_TIME);
         }
     }
     return true;
@@ -484,6 +490,7 @@ bool run_worker(std::byte* memory, Objective& objective){
     std::vector<double> xphys(group_size * ndims);
     std::vector<double> fvals(group_size);
     LearnerList learner_list;
+    ShortSleep short_sleep;
     PSOSettings settings;
     settings.acceleration1 = run.acceleration1;
     settings.acceleration2 = run.acceleration2;
@@ -651,7 +658,7 @@ bool run_worker(std::byte* memory, Objective& objective){
             run.next_particle.store(0, std::memory_order_relaxed);
             run.finished.store(iteration + 1, std::memory_order_release);
         }
-        else if(!wait_for_iteration(run, iteration + 1)){
+        else if(!wait_for_iteration(run, iteration + 1, short_sleep)){
             return false;
         }
     }

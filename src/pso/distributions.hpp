@@ -32,7 +32,8 @@
  *
  * The calculation is a ratio of two polynomials, with different coefficients in the centre (85 % of
  * all numbers), in the tails, and in the far tails. The order of the operations affects rounding.
- * The tests compare it with Python's statistics.NormalDist, which has the same order, so keep it.
+ * The tests compare every bit with Python's statistics.NormalDist, which has the same order, so
+ * keep it.
  *
  * @param probability In [0, 1).
  * @return The value, or -infinity for a probability of 0.

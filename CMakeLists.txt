@@ -42,6 +42,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(gfo_engine STATIC
     src/pso/pso.cpp
     src/pso/pso_diagnostics.cpp
+    src/pso/short_sleep.cpp
     src/pso/inertia/inertia.cpp
     src/pso/learning/learning.cpp
 )
@@ -81,6 +82,28 @@ if(GFO_OPENMP)
         # find_package would link the DLL of OpenMP by its full path, in spite of -static.
         target_compile_options(gfo_engine PUBLIC -fopenmp)
         target_link_options(gfo_engine PUBLIC -fopenmp)
+
+        # MSYS2 has OpenMP in a package of its own. Check it here, because the error of the linker
+        # does not say what to do.
+        include(CheckCXXSourceCompiles)
+        set(CMAKE_REQUIRED_FLAGS -fopenmp)
+        set(CMAKE_REQUIRED_LINK_OPTIONS -static)
+        check_cxx_source_compiles(
+            "#include <omp.h>\nint main(){ return omp_get_max_threads() > 0 ? 0 : 1; }"
+            GFO_HAS_STATIC_OPENMP
+        )
+        unset(CMAKE_REQUIRED_FLAGS)
+        unset(CMAKE_REQUIRED_LINK_OPTIONS)
+        if(NOT GFO_HAS_STATIC_OPENMP)
+            # Look again next time, when the package may be installed.
+            unset(GFO_HAS_STATIC_OPENMP CACHE)
+            message(FATAL_ERROR
+                "The compiler has no static OpenMP library, which gfo uses for threads.\n"
+                "With MSYS2, install it with: pacman -S mingw-w64-ucrt-x86_64-libgomp\n"
+                "To build without threads, set GFO_OPENMP=OFF. With pip:\n"
+                "    pip install . -C cmake.define.GFO_OPENMP=OFF"
+            )
+        endif()
     else()
         if(MSVC)
             # The default OpenMP version of MSVC only allows signed loop counters.
