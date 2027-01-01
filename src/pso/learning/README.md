@@ -39,6 +39,7 @@ gfo.pso(
 | `best_intervals.hpp` | The interval that all personal bests cover in every dimension, for ECLPSO. |
 | `dimensional.hpp` | The learn step of DLS. |
 | `../distributions.hpp` | Normally distributed random numbers, for ECLPSO. |
+| `../method_settings.hpp` | What learning and inertia methods share: finding a method by name, checking its parameters, filling in the defaults. |
 
 ---
 
@@ -435,7 +436,7 @@ case LearningMethod::Hybrid:
 
 **A method that evaluates trial points** needs `.uses_trials = true` and a learn step like `learn_dimensions`, called at the same two places (`run_engine` and `run_worker`). A paper that does this *after* the move fits as well: after iteration $t$ is the same as before iteration $t + 1$.
 
-**A new parameter** needs a field in `LearningSettings` and `LearningParameters`, a row in `FIELDS`, a line in `pso_bindings.cpp` and a field in `gfo/learning_settings.py`.
+**A new parameter** needs a field in `LearningSettings` and `LearningParameters`, a row in `FIELDS` and a field in `gfo/learning_settings.py`. If it only has an effect while a switch is on (or off), its row in `METHODS` names that switch, like `perturbation_std`. The checks, the text output and the Python binding use these tables (`../method_settings.hpp`).
 
 ## References
 

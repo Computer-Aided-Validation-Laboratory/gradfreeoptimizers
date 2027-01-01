@@ -98,9 +98,7 @@ void print_start_banner(
     const auto& line {separator()};
     std::cout << line << "\n" << "PARTICLE SWARM OPTIMIZATION" << "\n" << line << "\n";
     std::cout << " | Particles = " << settings.particles << " | Dimensions = " << ndims
-              << " | Iterations = " << settings.iterations << " | Backend = "
-              << (settings.backend == PSOBackend::Serial ? "serial" : "CPU parallel")
-              << " | Threads = " << threads
+              << " | Iterations = " << settings.iterations << " | Threads = " << threads
               << " | Objective = " << (batch ? "batch (one call per iteration)" : "C++") << " |\n";
     std::cout << " | Learning = " << describe_learning(settings.learning)
               << " | Inertia = " << describe_inertia(settings.inertia)
@@ -109,8 +107,7 @@ void print_start_banner(
               << " | Max velocity rate = " << settings.max_velocity_rate
               << " | Initial velocity rate = " << settings.initial_velocity_rate
               << " | Seed = " << settings.seed << " |\n";
-    std::cout << " | Bounds = " << (settings.default_bounds ? "unit hypercube" : "physical")
-              << " | Diagnostics = " << (settings.diagnostics ? "on" : "off");
+    std::cout << " | Diagnostics = " << (settings.diagnostics ? "on" : "off");
     if(settings.save_loss || settings.save_history){
         std::cout << " | Output folder = " << output_folder.string();
     }

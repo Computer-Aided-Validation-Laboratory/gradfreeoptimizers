@@ -283,14 +283,10 @@ def pso(
     settings.particles = validate_integer(n_particles, "n_particles", minimum=1)
     settings.iterations = validate_integer(iterations, "iterations", minimum=0)
     settings.seed = validate_integer(seed, "seed", minimum=0)
-    # Threads of this process. The threads of worker processes are passed to
-    # run_pso_with_workers instead.
-    threads: int = 1
+    # Threads of this process (default 1). The threads of worker processes are
+    # passed to run_pso_with_workers instead.
     if layout is not None and not uses_workers:
-        threads = layout.threads_per_worker
-    if threads > 1:
-        settings.backend = _pso.PSOBackend.CPU_PARALLEL
-        settings.threads = threads
+        settings.threads = layout.threads_per_worker
     settings.verbose_interval = validate_integer(
         verbose_interval, "verbose_interval", minimum=1
     )

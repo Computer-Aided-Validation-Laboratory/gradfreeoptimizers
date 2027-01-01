@@ -328,8 +328,7 @@ inline void prepare_run(
         );
     }
 
-    std::vector<double> search_lo, search_hi;
-    pso_detail::validate_and_build_bounds(ndims, lo, hi, settings, search_lo, search_hi);
+    pso_detail::validate_run(ndims, lo, hi, settings);
 
     //Construct the header directly in the shared memory (placement new). All counters start at 0.
     SharedRun* run {new(memory) SharedRun{}};
@@ -348,8 +347,8 @@ inline void prepare_run(
     run->started = started;
 
     const SharedArrays arrays {get_arrays(memory)};
-    std::copy(search_lo.begin(), search_lo.end(), arrays.lo);
-    std::copy(search_hi.begin(), search_hi.end(), arrays.hi);
+    std::copy(lo.begin(), lo.end(), arrays.lo);
+    std::copy(hi.begin(), hi.end(), arrays.hi);
 
     //Initialize the swarm, inertia weights and learning method. These objects are only views, the
     //values are written to the shared memory.
@@ -583,28 +582,17 @@ bool run_worker(std::byte* memory, Objective& objective){
             }
             for(size_t k = 0; k < count; ++k){
                 const size_t particle_idx {first + k};
-                if(inertia_state.uses_values){
-                    inertia_state.record_value(
+                const bool improved {
+                    pso_detail::record_evaluation(
+                        swarm_state,
+                        inertia_state,
+                        learning_state,
                         particle_idx,
                         fvals[k],
-                        swarm_state.pbest_val[particle_idx],
-                        best.successes
-                    );
-                }
-                if(learning_state.uses_intervals){
-                    pso_detail::include_personal_best(
-                        own_intervals,
-                        swarm_state,
-                        particle_idx,
-                        fvals[k]
-                    );
-                }
-                //False for NaN.
-                const bool improved {fvals[k] < swarm_state.pbest_val[particle_idx]};
-                if(!learning_state.reads_other_bests){
-                    pso_detail::update_personal_best(swarm_state, particle_idx, fvals[k]);
-                    learning_state.record_result(particle_idx, improved);
-                }
+                        best.successes,
+                        own_intervals
+                    )
+                };
                 //A worker's groups have increasing indices, so on a tie the lowest index is kept.
                 if(improved && fvals[k] < best.value){
                     best.value = fvals[k];

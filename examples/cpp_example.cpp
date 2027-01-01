@@ -67,8 +67,7 @@ int main(){
         settings.run_dir = "cpp_example_run";  //Files go to cpp_example_run/optimizer/.
         settings.save_loss = true;
         settings.save_history = true;
-        //Particles on all cores (settings.threads = 4 for four).
-        settings.backend = PSOBackend::CpuParallel;
+        settings.threads = 4;  //Move and evaluate the particles on four threads.
 
         PSOResult result {run_pso(rastrigin, d, lo, hi, settings)};
         std::cout << " | Known minimum: x = " << rastrigin.x_opt()
@@ -96,7 +95,8 @@ int main(){
     //---------------------------------------------------------------------------
     //3. YOUR OWN OBJECTIVE.
     //Anything callable as double f(const double* x, size_t d) works: a function, a lambda, a
-    //functor. It is called from several threads at once, so it must not modify shared state.
+    //functor. With settings.threads > 1 it is called from several threads at once, so it must not
+    //modify shared state.
     {
         auto bowl = [](const double* x, size_t d){
             double sum {0.0};

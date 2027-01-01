@@ -36,6 +36,8 @@
 #include <string>
 #include <vector>
 
+#include "../method_settings.hpp"
+
 /**
  * @brief The available inertia weight methods.
  */
@@ -134,19 +136,25 @@ struct InertiaParameters {
  * @brief Name, parameters and default values of an inertia method.
  */
 struct InertiaMethodInfo {
-    struct Parameter {
-        std::string name;
-        double default_value;
-    };
     InertiaMethod method;
     std::string name;
-    std::vector<Parameter> parameters;
+    std::vector<MethodParameter> parameters;
 };
 
 /**
  * @brief All inertia methods with their parameters and defaults, in the order of InertiaMethod.
  */
 const std::vector<InertiaMethodInfo>& get_inertia_methods();
+
+/**
+ * @brief Name, parameters and default values of one inertia method.
+ */
+const InertiaMethodInfo& get_inertia_info(InertiaMethod method);
+
+/**
+ * @brief The members of InertiaSettings and InertiaParameters by name.
+ */
+const std::vector<ParameterField<InertiaSettings, InertiaParameters>>& get_inertia_fields();
 
 /**
  * @brief Find an inertia method by its name, e.g. "linear".

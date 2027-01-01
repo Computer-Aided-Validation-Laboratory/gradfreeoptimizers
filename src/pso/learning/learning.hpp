@@ -67,6 +67,7 @@
 #include <string>
 #include <vector>
 
+#include "../method_settings.hpp"
 #include "best_intervals.hpp"
 
 /**
@@ -163,30 +164,13 @@ struct LearningParameters {
 
 
 /**
- * @brief When a parameter of a learning method has an effect. Setting it otherwise is an error.
- */
-enum class ParameterUse {
-    Always,
-    WithPerturbation,           //Only if the switch perturbation is on.
-    WithRankedProbabilities,    //Only if the switch ranked_probabilities is on.
-    WithFixedProbabilities,     //Only if the switch ranked_probabilities is off.
-};
-
-
-/**
  * @brief Properties of a learning method: its name, its parameters and what it needs from the
  * optimizer.
  */
 struct LearningMethodInfo {
-    struct Parameter {
-        std::string name;
-        double default_value;  //Infinity stands for "no limit".
-        ParameterUse use {ParameterUse::Always};
-        bool is_switch {false};  //Whether the parameter is true (1) or false (0).
-    };
     LearningMethod method;
     std::string name;
-    std::vector<Parameter> parameters;
+    std::vector<MethodParameter> parameters;
     size_t min_particles;  //Smallest number of particles the method works with.
     //Whether the method has a social influence. If not, acceleration2 has no effect.
     bool has_social_pull;
@@ -211,6 +195,11 @@ const std::vector<LearningMethodInfo>& get_learning_methods();
  * @brief Properties of one learning method.
  */
 const LearningMethodInfo& get_learning_info(LearningMethod method);
+
+/**
+ * @brief The members of LearningSettings and LearningParameters by name.
+ */
+const std::vector<ParameterField<LearningSettings, LearningParameters>>& get_learning_fields();
 
 /**
  * @brief Find a learning method by its name, e.g. "comprehensive".

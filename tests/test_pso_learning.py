@@ -809,7 +809,7 @@ def test_standard_learning_is_the_default_run() -> None:
         (
             {"learning": gfo.LearningSettings("standard", pc_min=0.1)},
             ValueError,
-            "'standard' does not use pc_min",
+            "'standard' takes no parameters, got pc_min",
         ),
         ({"learning": build_comprehensive(refreshing_gap=-1)}, ValueError, "whole"),
         ({"learning": build_comprehensive(refreshing_gap=2.5)}, ValueError, "whole"),
@@ -848,7 +848,7 @@ def test_standard_learning_is_the_default_run() -> None:
         (
             {"learning": build_dimensional(pc_min=0.1)},
             ValueError,
-            "'dimensional' does not use pc_min",
+            "'dimensional' takes share_trials, got pc_min",
         ),
         ({"learning": gfo.LearningSettings(3)}, TypeError, "must be a name"),
         ({"learning": "comprehensive"}, TypeError, "gfo.LearningSettings"),

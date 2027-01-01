@@ -179,18 +179,6 @@ struct GBSwarmTopology {
 
 
 /**
- * @brief How the loop over the particles is executed. Does not affect the results.
- */
-enum class PSOBackend {
-    //One thread. Fastest for cheap objectives, where starting threads costs more than it saves.
-    Serial,
-    //Several OpenMP threads, see PSOSettings::threads. Worthwhile once evaluating the whole swarm
-    //takes clearly longer than starting the threads (tens of microseconds per iteration).
-    CpuParallel,
-};
-
-
-/**
  * @brief Settings of a PSO run.
  *
  * Every field has a default, so only the ones that differ need to be set:
@@ -226,14 +214,13 @@ struct PSOSettings {
     //swarm starts at rest.
     double initial_velocity_rate {0.02};
     unsigned long long seed {42};  //Seed of all random numbers of the run.
-    //If true, ignore the given bounds and search the unit hypercube.
-    bool default_bounds {false};
 
     //Execution.
 
-    PSOBackend backend {PSOBackend::Serial};
-    //Number of threads for CpuParallel. Empty: all available. Setting it for Serial is an error.
-    std::optional<int> threads {};
+    //Number of threads that move the particles, at least 1. Does not affect the results. One thread
+    //is the fastest for cheap objectives. More are worthwhile once evaluating the whole swarm takes
+    //clearly longer than starting the threads (tens of microseconds per iteration).
+    int threads {1};
 
     //Console output.
 
@@ -288,15 +275,11 @@ namespace pso_detail {
 /**
  * @brief Number of threads for the loop over the particles.
  *
- * @return 1 for the Serial backend and for builds without OpenMP. Otherwise settings.threads, or
- * all available threads if it is empty.
+ * @return settings.threads, or 1 for builds without OpenMP.
  */
 inline int resolve_threads(const PSOSettings& settings){
 #ifdef _OPENMP
-    if(settings.backend == PSOBackend::Serial){
-        return 1;
-    }
-    return settings.threads.value_or(omp_get_max_threads());
+    return settings.threads;
 #else
     (void)settings;
     return 1;
@@ -725,8 +708,9 @@ inline void include_personal_best(
  * @param successes Counter of particles that improved their personal best. Only updated if the
  * inertia method uses it.
  * @param intervals Intervals of the personal bests. Only updated if the learning method uses them.
+ * @return Whether the value is better than the personal best. False for NaN.
  */
-inline void record_evaluation(
+inline bool record_evaluation(
     GBSwarmTopology& swarm_state,
     InertiaState& inertia_state,
     LearningState& learning_state,
@@ -746,10 +730,12 @@ inline void record_evaluation(
     if(learning_state.uses_intervals){
         include_personal_best(intervals, swarm_state, particle_idx, f_val);
     }
-    if(!learning_state.reads_other_bests){
-        const bool improved {update_personal_best(swarm_state, particle_idx, f_val)};
-        learning_state.record_result(particle_idx, improved);
+    if(learning_state.reads_other_bests){
+        return f_val < swarm_state.pbest_val[particle_idx];
     }
+    const bool improved {update_personal_best(swarm_state, particle_idx, f_val)};
+    learning_state.record_result(particle_idx, improved);
+    return improved;
 }
 
 /**
@@ -879,24 +865,20 @@ inline LearnInput get_learn_input(
 }
 
 /**
- * @brief Check the settings and bounds of a run, and determine the bounds to search in.
+ * @brief Check the settings and bounds of a run.
  *
  * The parameters of the inertia and learning methods are checked separately, by resolve_inertia and
  * resolve_learning.
  *
- * @param lo Lower bounds given by the user (ndims values, ignored with default_bounds).
- * @param hi Upper bounds given by the user (ndims values, ignored with default_bounds).
- * @param search_lo Output: lower bounds of the search.
- * @param search_hi Output: upper bounds of the search.
+ * @param lo Lower bounds in physical coordinates. Must have ndims values.
+ * @param hi Upper bounds in physical coordinates. Must have ndims values.
  * @throws std::invalid_argument if a setting or bound is invalid.
  */
-inline void validate_and_build_bounds(
+inline void validate_run(
     size_t ndims,
     const std::vector<double>& lo,
     const std::vector<double>& hi,
-    const PSOSettings& settings,
-    std::vector<double>& search_lo,
-    std::vector<double>& search_hi
+    const PSOSettings& settings
 ){
 
     //General settings.
@@ -913,11 +895,8 @@ inline void validate_and_build_bounds(
     if(!(settings.initial_velocity_rate >= 0.0)){
         throw std::invalid_argument("initial_velocity_rate must not be negative!");
     }
-    if(settings.backend == PSOBackend::Serial && settings.threads){
-        throw std::invalid_argument("threads only applies to the CpuParallel backend!");
-    }
-    if(settings.threads && *settings.threads < 1){
-        throw std::invalid_argument("threads must be at least 1 (leave it empty for all cores)!");
+    if(settings.threads < 1){
+        throw std::invalid_argument("threads must be at least 1!");
     }
     if(settings.verbose_interval < 1){
         throw std::invalid_argument("verbose_interval must be at least 1!");
@@ -945,26 +924,19 @@ inline void validate_and_build_bounds(
         );
     }
 
-    //Bounds: the unit hypercube, unless the user's bounds are used.
-    search_lo.assign(ndims, 0.0);
-    search_hi.assign(ndims, 1.0);
-    if(!settings.default_bounds){
-        if(lo.size() != ndims || hi.size() != ndims){
-            throw std::invalid_argument("Lower bound and upper bound arrays must have d entries");
+    //Bounds.
+    if(lo.size() != ndims || hi.size() != ndims){
+        throw std::invalid_argument("Lower bound and upper bound arrays must have d entries");
+    }
+    for(size_t d = 0; d < ndims; ++d){
+        if(!std::isfinite(lo[d]) || !std::isfinite(hi[d])){
+            throw std::invalid_argument("Bounds must be finite numbers!");
         }
-
-        for(size_t d = 0; d < ndims; ++d){
-            if(!std::isfinite(lo[d]) || !std::isfinite(hi[d])){
-                throw std::invalid_argument("Bounds must be finite numbers!");
-            }
-            if(!(lo[d] < hi[d])){
-                throw std::invalid_argument(
-                    "Need the lower bound to be smaller than the higher bound!"
-                );
-            }
+        if(!(lo[d] < hi[d])){
+            throw std::invalid_argument(
+                "Need the lower bound to be smaller than the higher bound!"
+            );
         }
-        search_lo = lo;
-        search_hi = hi;
     }
 }
 
@@ -995,8 +967,7 @@ PSOResult run_engine(
 
     const auto run_start {Clock::now()};
 
-    std::vector<double> search_lo, search_hi;
-    validate_and_build_bounds(ndims, lo, hi, settings, search_lo, search_hi);
+    validate_run(ndims, lo, hi, settings);
 
     const size_t nparticles {settings.particles};
     const int iterations {settings.iterations};
@@ -1060,7 +1031,7 @@ PSOResult run_engine(
     std::ofstream history_file;
     if(track_history){
         history_file = open_history_file(output_folder, ndims);
-        write_domain_csv(output_folder, search_lo, search_hi);
+        write_domain_csv(output_folder, lo, hi);
     }
 
     if(talk){
@@ -1081,7 +1052,7 @@ PSOResult run_engine(
 
         //Learn step, once there are personal bests.
         if(learning_state.uses_trials && iteration > 0){
-            const LearnInput learn_input {get_learn_input(swarm_state, search_lo, search_hi)};
+            const LearnInput learn_input {get_learn_input(swarm_state, lo, hi)};
             if constexpr(!Batch){
                 //Every particle is a group of its own. Only some particles learn, and one that does
                 //takes much longer, so free threads take the next particle (dynamic scheduling).
@@ -1169,8 +1140,8 @@ PSOResult run_engine(
                         iteration,
                         inertia_weight,
                         settings,
-                        search_lo,
-                        search_hi,
+                        lo,
+                        hi,
                         x
                     );
                     const auto t1 {Clock::now()};
@@ -1197,8 +1168,8 @@ PSOResult run_engine(
                         iteration,
                         inertia_weight,
                         settings,
-                        search_lo,
-                        search_hi,
+                        lo,
+                        hi,
                         x
                     );
                     const double f_val {objective(static_cast<const double*>(x), ndims)};
@@ -1232,8 +1203,8 @@ PSOResult run_engine(
                     iteration,
                     inertia_weight,
                     settings,
-                    search_lo,
-                    search_hi,
+                    lo,
+                    hi,
                     &xphys[particle_idx * ndims]
                 );
             }
@@ -1271,7 +1242,7 @@ PSOResult run_engine(
             update_personal_bests(swarm_state, learning_state, fvals);
         }
         if(learning_state.uses_intervals){
-            finish_intervals(learning_state, intervals, search_lo.data(), search_hi.data());
+            finish_intervals(learning_state, intervals, lo.data(), hi.data());
         }
         update_global_best(swarm_state);
         if(learning_state.uses_trials){
@@ -1345,7 +1316,7 @@ PSOResult run_engine(
     result.best_val = best.value;
     result.best_pos.resize(ndims);
     for(size_t d = 0; d < ndims; ++d){
-        result.best_pos[d] = search_lo[d] + best.position[d] * (search_hi[d] - search_lo[d]);
+        result.best_pos[d] = lo[d] + best.position[d] * (hi[d] - lo[d]);
     }
     result.inertia_history = inertia_state.collect_history();
     result.evaluations = stats.evaluations;
@@ -1368,7 +1339,7 @@ PSOResult run_engine(
 /**
  * @brief Minimize a C++ objective that evaluates one point at a time.
  *
- * With the CpuParallel backend the objective is called from several threads at once, so it must be
+ * With settings.threads > 1 the objective is called from several threads at once, so it must be
  * thread safe.
  *
  * Example:
@@ -1405,7 +1376,7 @@ PSOResult run_pso(
  *
  * The objective is called once per iteration, always from the calling thread. Suited to objectives
  * that are not thread safe, or that are faster on many points at once (e.g. vectorized numpy code).
- * The backend setting only affects how the particles are moved.
+ * settings.threads only affects how the particles are moved.
  *
  * @tparam BatchObjective Any callable with the signature
  * double f(const double* X, size_t n, size_t d, double* out).
@@ -1426,52 +1397,4 @@ PSOResult run_pso_batch(
     const PSOIterationHook& on_iteration = {}
 ){
     return pso_detail::run_engine<true>(f, ndims, lo, hi, settings, on_iteration);
-}
-
-
-/**
- * @brief Call signature of version 0.1, kept for existing code. New code should use run_pso.
- *
- * Uses the CpuParallel backend on all available threads. See PSOSettings for the parameters that
- * are not listed here.
- *
- * @param it Number of iterations.
- * @param n Number of particles.
- * @param d Number of dimensions.
- * @param optimizer_name Folder of the run (PSOSettings::run_dir). If not empty, history.csv and
- *                       domain.csv are written as well.
- * @param loss_history Whether to write loss.csv.
- * @return See run_pso.
- */
-template <typename ObjectiveFunction>
-PSOResult spsoptimzer(
-    ObjectiveFunction f,
-    int it,
-    size_t n,
-    size_t d,
-    const std::vector<double>& lo,
-    const std::vector<double>& hi,
-    bool default_bounds,
-    double inertia = 0.729,
-    double acceleration1 = 1.49445,
-    double acceleration2 = 1.49445,
-    unsigned long long seed = 42,
-    bool verbose = true,
-    const std::string& optimizer_name = "",
-    bool loss_history = false
-){
-    PSOSettings settings;
-    settings.iterations = it;
-    settings.particles = n;
-    settings.default_bounds = default_bounds;
-    settings.inertia = inertia;
-    settings.acceleration1 = acceleration1;
-    settings.acceleration2 = acceleration2;
-    settings.seed = seed;
-    settings.verbose = verbose;
-    settings.run_dir = optimizer_name;
-    settings.save_history = !optimizer_name.empty();
-    settings.save_loss = loss_history;
-    settings.backend = PSOBackend::CpuParallel;
-    return run_pso(f, d, lo, hi, settings);
 }
